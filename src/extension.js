@@ -2,7 +2,8 @@ const path = require('node:path');
 const { realpath } = require('node:fs/promises');
 const vscode = require('vscode');
 const { registerThemeToggle } = require('./browser');
-const { baseFileLines, relativePath, repositoryPath, repositoryRoot, snapshot } = require('./git-review');
+const { baseFileLines, branchSnapshot, relativePath, repositoryPath, repositoryRoot, snapshot } = require('./git-review');
+const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('./git-refs');
 const { ReviewState } = require('./review-state');
 const { ReviewNotes } = require('./review-notes');
 
@@ -48,6 +49,35 @@ async function getProjects() {
   return [...projects.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
+async function pickBranches(project) {
+  const { executable, root } = project;
+  const custom = { label: 'Enter a ref, commit, or review link…' };
+  const refs = [custom, ...await listRefs(executable, root)];
+  async function pickSide(placeHolder) {
+    const option = await vscode.window.showQuickPick(refs, {
+      placeHolder, matchOnDescription: true
+    });
+    if (!option || option.ref) return option;
+    const value = await vscode.window.showInputBox({
+      prompt: placeHolder,
+      placeHolder: 'origin/main, a commit SHA, #123, or a GitHub review URL',
+      validateInput: input => input.trim() ? undefined : 'Enter a Git ref, commit, or review link.'
+    });
+    if (value) return comparisonEndpoint(executable, root, value.trim());
+  }
+
+  const base = await pickSide('Choose the base branch');
+  if (!base) return undefined;
+  const head = await pickSide('Choose the branch to review');
+  if (!head) return undefined;
+  return { base, head };
+}
+
+function branchReviewKey(project, comparison) {
+  // Keep the original key so saved notes survive the branch review rename.
+  return JSON.stringify([project.root, 'pull-request', comparison.base.ref, comparison.head.ref]);
+}
+
 function webviewHtml(webview, media) {
   const stylesheet = webview.asWebviewUri(vscode.Uri.joinPath(media, 'reviewer.css'));
   const patch = webview.asWebviewUri(vscode.Uri.joinPath(media, 'patch.js'));
@@ -69,7 +99,8 @@ function webviewHtml(webview, media) {
       <header class="pane-header diff-header">
         <div id="change-stats" class="change-stats" role="status" aria-label="Change summary"></div>
         <div class="diff-controls">
-          <span class="revision">HEAD → Working Tree</span>
+          <span id="comparison-label" class="revision">HEAD → Working Tree</span>
+          <button id="review-mode" class="text-button" type="button" aria-label="Choose what to review">Review…</button>
           <div class="layout-options" role="group" aria-label="Diff layout">
             <button type="button" data-layout="split" aria-pressed="true" title="Show before and after side by side">Split</button>
             <button type="button" data-layout="inline" aria-pressed="false" title="Show changes in a single column">Inline</button>
@@ -114,15 +145,17 @@ function webviewHtml(webview, media) {
 </html>`;
 }
 
-function openReviewer(context, project, onClose) {
+function openReviewer(context, project, comparison, onChooseReview, onClose) {
   const { executable, root, label, locations, repository } = project;
   const media = vscode.Uri.joinPath(context.extensionUri, 'reviewer');
+  const pair = comparison && `${comparison.base.label} … ${comparison.head.label}`;
+  const title = comparison ? `Branch Review · ${pair}` : `Code Reviewer · ${label}`;
   const panel = vscode.window.createWebviewPanel(
-    'kalia.codeReviewer', `Code Reviewer · ${label}`, vscode.ViewColumn.Active,
+    'kalia.codeReviewer', title, vscode.ViewColumn.Active,
     { enableScripts: true, localResourceRoots: [media] }
   );
   const review = new ReviewState();
-  const notesKey = `kalia.reviewNotes:${root}`;
+  const notesKey = comparison ? `kalia.comparisonNotes:${branchReviewKey(project, comparison)}` : `kalia.reviewNotes:${root}`;
   const notes = new ReviewNotes(context.globalState.get(notesKey));
   const originalFiles = new Map();
   const watchers = [];
@@ -132,6 +165,7 @@ function openReviewer(context, project, onClose) {
   let failure = '';
   let timer;
   let refreshTask;
+  let remoteRefreshTask;
   let pending = false;
   let lastRefresh = 0;
 
@@ -139,7 +173,7 @@ function openReviewer(context, project, onClose) {
     if (ready && !disposed) {
       void panel.webview.postMessage({
         type: 'snapshot', files: [...review.files.values()], checked: review.getChecks(), failure, loaded,
-        revision: notes.revision, notes: loaded ? notes.list() : []
+        revision: notes.revision, notes: loaded ? notes.list() : [], pair
       });
     }
   }
@@ -156,17 +190,24 @@ function openReviewer(context, project, onClose) {
     });
   }
 
-  async function updateSnapshot() {
+  async function updateSnapshot(fetchFromRemote) {
     try {
-      const buffers = new Map();
-      for (const document of vscode.workspace.textDocuments) {
-        if (!document.isDirty || !supportedSchemes.has(document.uri.scheme)) continue;
-        const file = repositoryPath(root, document.uri.fsPath, locations);
-        if (file) buffers.set(file, document.getText());
+      let result;
+      if (comparison) {
+        if (fetchFromRemote) await fetchPullRequestRefs(executable, root, comparison);
+        result = await branchSnapshot(executable, root, comparison, loaded ? notes.revision : undefined);
+      } else {
+        const buffers = new Map();
+        for (const document of vscode.workspace.textDocuments) {
+          if (!document.isDirty || !supportedSchemes.has(document.uri.scheme)) continue;
+          const file = repositoryPath(root, document.uri.fsPath, locations);
+          if (file) buffers.set(file, document.getText());
+        }
+        result = await snapshot(executable, root, buffers);
       }
-      const { revision, files } = await snapshot(executable, root, buffers);
       if (disposed) return;
-      const changed = review.update(files);
+      const { revision, files } = result;
+      const changed = files !== undefined && review.update(files);
       const revisionChanged = revision !== notes.revision;
       const notesChanged = (!loaded || changed || revisionChanged) && notes.update(revision, review.files);
       if (notesChanged) persistNotes();
@@ -177,6 +218,7 @@ function openReviewer(context, project, onClose) {
       }
     } catch (error) {
       const message = error.stderr?.trim() || error.message;
+      if (fetchFromRemote && !disposed) void vscode.window.showErrorMessage(`Could not refresh the comparison. ${message}`);
       if (failure !== message) {
         failure = message;
         sendSnapshot();
@@ -184,16 +226,29 @@ function openReviewer(context, project, onClose) {
     }
   }
 
-  function refresh() {
+  function refresh(fetchFromRemote = false) {
     if (disposed || refreshTask) return refreshTask;
     clearTimeout(timer);
     pending = false;
-    refreshTask = updateSnapshot().finally(() => {
+    refreshTask = updateSnapshot(fetchFromRemote).finally(() => {
       refreshTask = undefined;
       lastRefresh = Date.now();
       if (pending && !disposed) scheduleRefresh();
     });
     return refreshTask;
+  }
+
+  function refreshFromButton() {
+    if (!comparison?.base.pullRequest && !comparison?.head.pullRequest) {
+      scheduleRefresh(0);
+      return;
+    }
+    if (remoteRefreshTask) return;
+    void panel.webview.postMessage({ type: 'fetching', active: true });
+    remoteRefreshTask = Promise.resolve(refreshTask).then(() => refresh(true)).finally(() => {
+      remoteRefreshTask = undefined;
+      if (!disposed) void panel.webview.postMessage({ type: 'fetching', active: false });
+    });
   }
 
   async function copyNotes() {
@@ -245,7 +300,9 @@ function openReviewer(context, project, onClose) {
         sendSnapshot();
         scheduleRefresh(0);
       } else if (message?.type === 'refresh') {
-        scheduleRefresh(0);
+        refreshFromButton();
+      } else if (message?.type === 'review-mode') {
+        void onChooseReview();
       } else if (message?.type === 'check' && Array.isArray(message.entries) &&
           typeof message.checked === 'boolean') {
         review.setChecked(message.entries, message.checked);
@@ -275,16 +332,20 @@ function openReviewer(context, project, onClose) {
         sendSnapshot();
         scheduleRefresh(0);
       }
-    }),
-    vscode.workspace.onDidChangeTextDocument(event => {
-      if (event.contentChanges.length) onDocument(event.document.uri);
-    }),
-    vscode.workspace.onDidSaveTextDocument(document => onDocument(document.uri)),
-    vscode.workspace.onDidCloseTextDocument(document => onDocument(document.uri))
+    })
   );
 
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), '**/*'));
-  watchers.push(watcher, watcher.onDidChange(onDocument), watcher.onDidCreate(onDocument), watcher.onDidDelete(onDocument));
+  if (!comparison) {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), '**/*'));
+    watchers.push(
+      watcher, watcher.onDidChange(onDocument), watcher.onDidCreate(onDocument), watcher.onDidDelete(onDocument),
+      vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.contentChanges.length) onDocument(event.document.uri);
+      }),
+      vscode.workspace.onDidSaveTextDocument(document => onDocument(document.uri)),
+      vscode.workspace.onDidCloseTextDocument(document => onDocument(document.uri))
+    );
+  }
   if (repository) watchers.push(repository.state.onDidChange(() => scheduleRefresh()));
   // Workspace watcher exclusions can hide Git metadata or external writes.
   const poll = setInterval(() => {
@@ -299,45 +360,82 @@ function openReviewer(context, project, onClose) {
     onClose();
   });
   panel.webview.html = webviewHtml(panel.webview, media);
-  return panel;
+  return { panel, refresh: () => scheduleRefresh(0) };
 }
 
 function activate(context) {
   registerThemeToggle(context);
   const panels = new Map();
-  context.subscriptions.push(
-    new vscode.Disposable(() => {
-      for (const panel of panels.values()) panel.dispose();
-    }),
-    vscode.commands.registerCommand('kalia.openCodeReviewer', async () => {
-      if (!vscode.workspace.isTrusted) {
-        void vscode.window.showWarningMessage('Trust this workspace to use the Code Reviewer.');
+
+  function showReviewer(project, comparison) {
+    const key = comparison ? branchReviewKey(project, comparison) : project.root;
+    const existing = panels.get(key);
+    if (existing) {
+      existing.panel.reveal();
+      existing.refresh();
+      return;
+    }
+
+    const reviewer = openReviewer(context, project, comparison,
+      () => chooseReview(project), () => panels.delete(key));
+    panels.set(key, reviewer);
+  }
+
+  async function chooseReview(project) {
+    const options = [
+      { label: 'Review a Branch', description: 'Changes since it diverged from the base branch', branch: true },
+      { label: 'Review Working Tree', branch: false }
+    ];
+    const selected = await vscode.window.showQuickPick(options, { placeHolder: 'Choose what to review' });
+    if (!selected) return;
+    if (selected.branch) await reviewBranch(project);
+    else showReviewer(project);
+  }
+
+  async function reviewBranch(project) {
+    try {
+      const comparison = await pickBranches(project);
+      if (!comparison) return;
+
+      if (comparison.base.pullRequest || comparison.head.pullRequest) {
+        await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification, title: 'Kalia is fetching branch refs'
+        }, () => fetchPullRequestRefs(project.executable, project.root, comparison));
+      }
+      showReviewer(project, comparison);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Could not open the branch review. ${error.stderr?.trim() || error.message}`);
+    }
+  }
+
+  async function pickProject(review) {
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showWarningMessage('Trust this workspace to use the Code Reviewer.');
+      return;
+    }
+
+    try {
+      const projects = await getProjects();
+      if (!projects.length) {
+        void vscode.window.showInformationMessage('Open a Git project in this workspace to review its changes.');
         return;
       }
+      const project = await vscode.window.showQuickPick(projects, {
+        placeHolder: 'Choose a Git project to review', matchOnDescription: true
+      });
+      if (!project) return;
+      await review(project);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Could not open the Code Reviewer. ${error.message}`);
+    }
+  }
 
-      try {
-        const projects = await getProjects();
-        if (!projects.length) {
-          void vscode.window.showInformationMessage('Open a Git project in this workspace to review its changes.');
-          return;
-        }
-        const project = await vscode.window.showQuickPick(projects, {
-          placeHolder: 'Choose a Git project to review',
-          matchOnDescription: true
-        });
-        if (!project) return;
-
-        const existing = panels.get(project.root);
-        if (existing) {
-          existing.reveal();
-        } else {
-          const panel = openReviewer(context, project, () => panels.delete(project.root));
-          panels.set(project.root, panel);
-        }
-      } catch (error) {
-        void vscode.window.showErrorMessage(`Could not open the Code Reviewer. ${error.message}`);
-      }
-    })
+  context.subscriptions.push(
+    new vscode.Disposable(() => {
+      for (const { panel } of panels.values()) panel.dispose();
+    }),
+    vscode.commands.registerCommand('kalia.openCodeReviewer', () => pickProject(showReviewer)),
+    vscode.commands.registerCommand('kalia.reviewBranch', () => pickProject(reviewBranch))
   );
 }
 

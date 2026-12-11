@@ -4,7 +4,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { baseFileLines, repositoryPath, snapshot } = require('../src/git-review');
+const { pathToFileURL } = require('node:url');
+const { baseFileLines, branchSnapshot, repositoryPath, snapshot } = require('../src/git-review');
+const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('../src/git-refs');
 const { ReviewState } = require('../src/review-state');
 const { ReviewNotes } = require('../src/review-notes');
 
@@ -262,4 +264,74 @@ test('notes on unchanged lines survive shifted context and disappear when their 
   await repo.write(file.path, original);
   assert.equal((await refresh()).size, 0);
   assert.equal(notes.format(), 'context.txt:3 - Visible context');
+});
+
+test('reviews branch changes from the common ancestor without reading the working tree', async t => {
+  const repo = await repository(t);
+  await repo.write('shared.txt', 'original\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'ancestor');
+  const ancestor = repo.git('rev-parse', 'HEAD').trim();
+  repo.git('checkout', '-qb', 'base-branch');
+  await repo.write('base-only.txt', 'new on the base\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base branch');
+  repo.git('checkout', '-qb', 'topic-branch', ancestor);
+  await repo.write('shared.txt', 'topic\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'topic branch');
+  const topic = repo.git('rev-parse', 'HEAD').trim();
+  await repo.write('shared.txt', 'unsaved on disk\n');
+  await repo.write('untracked.txt', 'unrelated\n');
+
+  const refs = await listRefs('git', repo.root);
+  const base = refs.find(ref => ref.label === 'base-branch');
+  const head = await comparisonEndpoint('git', repo.root, 'topic-branch');
+  assert.equal(head.ref, 'refs/heads/topic-branch');
+  const comparison = { base, head };
+  const introduced = await branchSnapshot('git', repo.root, comparison);
+  assert.equal(introduced.revision, `${ancestor}:${topic}`);
+  assert.deepEqual(introduced.files.map(file => [file.path, file.status]), [['shared.txt', 'M']]);
+  assert.match(introduced.files[0].hunks, /\+topic/);
+  assert.doesNotMatch(introduced.files[0].hunks, /unsaved on disk/);
+  assert.deepEqual(await branchSnapshot('git', repo.root, comparison, introduced.revision),
+    { revision: introduced.revision });
+  assert.equal(repo.git('symbolic-ref', '--short', 'HEAD').trim(), 'topic-branch');
+  assert.equal(await fs.readFile(path.join(repo.root, 'shared.txt'), 'utf8'), 'unsaved on disk\n');
+});
+
+test('fetches two GitHub PR refs from configured remotes and can refresh a changed PR tip', async t => {
+  const remote = await repository(t);
+  await remote.write('readme.txt', 'ancestor\n');
+  remote.git('add', '.');
+  remote.git('commit', '-qm', 'ancestor');
+  remote.git('update-ref', 'refs/pull/42/head', 'HEAD');
+  await remote.write('readme.txt', 'updated in second PR\n');
+  remote.git('commit', '-qam', 'second pull request');
+  remote.git('update-ref', 'refs/pull/43/head', 'HEAD');
+
+  const repo = await repository(t);
+  await repo.write('mine.txt', 'keep my changes\n');
+  repo.git('add', '.');
+  const githubUrl = 'https://github.com/example/project.git';
+  repo.git('remote', 'add', 'origin', githubUrl);
+  repo.git('config', `url.${pathToFileURL(remote.root).href}.insteadOf`, githubUrl);
+
+  const base = await comparisonEndpoint('git', repo.root, '#42');
+  const head = await comparisonEndpoint('git', repo.root, 'https://github.com/Example/Project/pull/43/files');
+  await assert.rejects(comparisonEndpoint('git', repo.root, 'https://github.com/another/project/pull/42'),
+    /does not match a Git remote/);
+  const comparison = { base, head };
+  await fetchPullRequestRefs('git', repo.root, comparison);
+  const first = await branchSnapshot('git', repo.root, comparison);
+  assert.equal(first.files.length, 1);
+  assert.match(first.files[0].hunks, /\+updated in second PR/);
+  assert.equal(repo.git('ls-files').trim(), 'mine.txt');
+  assert.equal(repo.git('for-each-ref', 'refs/heads', 'refs/remotes'), '', 'only private refs were fetched');
+
+  remote.git('update-ref', 'refs/pull/42/head', 'HEAD');
+  await fetchPullRequestRefs('git', repo.root, comparison);
+  const updated = await branchSnapshot('git', repo.root, comparison);
+  assert.notEqual(updated.revision, first.revision);
+  assert.deepEqual(updated.files, []);
 });

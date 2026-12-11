@@ -4,6 +4,8 @@ const tree = document.querySelector('#tree');
 const diff = document.querySelector('#diff');
 const progress = document.querySelector('#progress');
 const changeStats = document.querySelector('#change-stats');
+const comparisonLabel = document.querySelector('#comparison-label');
+const refreshButton = document.querySelector('#refresh');
 const layoutButtons = document.querySelectorAll('.layout-options button');
 const sidebarButtons = document.querySelectorAll('.sidebar-options button');
 const filesView = document.querySelector('#files-view');
@@ -577,15 +579,23 @@ document.querySelector('#cancel-note').addEventListener('click', closeEditor);
 deleteNote.addEventListener('click', () => {
   if (draft?.id) vscode.postMessage({ type: 'note-delete', id: draft.id, revision: draft.revision });
 });
-document.querySelector('#refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+document.querySelector('#review-mode').addEventListener('click', () => vscode.postMessage({ type: 'review-mode' }));
+refreshButton.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'snapshot') {
+    comparisonLabel.textContent = data.pair || 'HEAD → Working Tree';
+    comparisonLabel.title = data.pair ? `${data.pair} (from the common ancestor)` :
+      comparisonLabel.textContent;
     files = data.files;
     failure = data.failure;
     loaded = data.loaded;
     revision = data.revision;
     renderNotes(data.notes);
     renderStats();
+  } else if (data.type === 'fetching') {
+    refreshButton.disabled = data.active;
+    refreshButton.textContent = data.active ? '…' : '↻';
+    return;
   } else if (data.type === 'notes') {
     if (data.closeEditor) closeEditor();
     renderNotes(data.notes);

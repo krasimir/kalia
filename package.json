@@ -54,6 +54,11 @@
         "command": "kalia.openCodeReviewer",
         "title": "Open Code Reviewer",
         "category": "Kalia"
+      },
+      {
+        "command": "kalia.reviewBranch",
+        "title": "Review a Branch",
+        "category": "Kalia"
       }
     ],
     "themes": [

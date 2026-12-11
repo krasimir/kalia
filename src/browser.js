@@ -59,11 +59,11 @@ function registerThemeToggle(context) {
 
 function activate(context) {
   registerThemeToggle(context);
-  context.subscriptions.push(
-    vscode.commands.registerCommand('kalia.openCodeReviewer', () =>
+  for (const command of ['kalia.openCodeReviewer', 'kalia.reviewBranch']) {
+    context.subscriptions.push(vscode.commands.registerCommand(command, () =>
       vscode.window.showInformationMessage('Open a VS Code workspace with access to Git to use the Code Reviewer.')
-    )
-  );
+    ));
+  }
 }
 
 module.exports = { activate, registerThemeToggle };

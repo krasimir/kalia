@@ -49,8 +49,8 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
 .total-edited { color: var(--vscode-gitDecoration-modifiedResourceForeground, #bc9756); }
 .total-deleted { color: var(--vscode-gitDecoration-deletedResourceForeground, #cf6767); }
 .stats-note { color: var(--muted); }
-.diff-controls { margin-left: auto; }
-.revision { white-space: nowrap; }
+.diff-controls { margin-left: auto; max-width: 100%; }
+.revision { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-options {
   border: 1px solid var(--border);
   border-radius: 4px;

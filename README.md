@@ -36,6 +36,12 @@ Run **Kalia: Open Code Reviewer** from the Command Palette and pick a Git projec
 
 Open **Notes → Copy All** to copy one `file:line - comment` entry per line for a handoff. Notes live in local VS Code storage for each repo. Kalia removes a note when its line changes or can no longer be identified and clears the repo’s notes when `HEAD` changes. The reviewer needs Git access and a trusted workspace.
 
+### Review a branch
+
+Run **Kalia: Review a Branch**, or click **Review… → Review a Branch** in an open reviewer tab. Pick a base branch and the branch you want to review. Kalia shows what the review branch introduces since it diverged from the base.
+
+You can select local branches, remote-tracking branches, tags, or commit SHAs. GitHub review URLs for configured remotes and numbers such as `#123` also work. The review opens in a separate tab with its own checks and notes. Use refresh to fetch the latest GitHub refs without switching branches.
+
 ## Develop locally
 
 Open this repo in VS Code and press **F5** to launch the Extension Development Host. Use the files in [`demo/`](./demo/) to preview theme changes, or open a Git repository in that window to try the reviewer.

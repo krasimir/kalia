@@ -85,6 +85,15 @@ function parseTracked(output) {
   return files;
 }
 
+function trackedPatch(executable, root, ...commits) {
+  return git(executable, root, ['-c', 'diff.relative=false', 'diff', ...diffOptions,
+    '--find-renames', '--ignore-submodules=none', '--abbrev=64', '--raw', '-z', '--patch', ...commits, '--']);
+}
+
+function summarizeFiles(entries) {
+  return [...entries].map(summarize).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 function blobId(content, algorithm) {
   return createHash(algorithm).update(`blob ${content.length}\0`).update(content).digest('hex');
 }
@@ -217,8 +226,7 @@ async function snapshot(executable, root, buffers = new Map()) {
   const algorithm = base.length === 64 ? 'sha256' : 'sha1';
   const zeroId = '0'.repeat(base.length);
   const [tracked, untracked, known] = await Promise.all([
-    git(executable, root, ['-c', 'diff.relative=false', 'diff', ...diffOptions,
-      '--find-renames', '--ignore-submodules=none', '--abbrev=64', '--raw', '-z', '--patch', base, '--']),
+    trackedPatch(executable, root, base),
     git(executable, root, ['ls-files', '--others', '--exclude-standard', '-z', '--']),
     buffers.size ? git(executable, root, ['ls-files', '--stage', '-z', '--']) : ''
   ]);
@@ -266,8 +274,31 @@ async function snapshot(executable, root, buffers = new Map()) {
     });
   }
 
-  const files = [...entries.values()].map(summarize).sort((a, b) => a.path.localeCompare(b.path));
+  const files = summarizeFiles(entries.values());
   return { revision: base, files };
 }
 
-module.exports = { baseFileLines, relativePath, repositoryPath, repositoryRoot, snapshot };
+async function resolveCommit(executable, root, ref) {
+  if (!ref || ref.startsWith('-')) throw new Error('Enter a Git ref or commit.');
+  const commit = (await git(executable, root,
+    ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowedExit: [1] })).trim();
+  if (!commit) throw new Error(`Git couldn’t find a commit for “${ref}”.`);
+  return commit;
+}
+
+async function branchSnapshot(executable, root, comparison, previousRevision) {
+  const [baseTip, head] = await Promise.all([
+    resolveCommit(executable, root, comparison.base.ref),
+    resolveCommit(executable, root, comparison.head.ref)
+  ]);
+  const base = (await git(executable, root, ['merge-base', baseTip, head], { allowedExit: [1] })).trim();
+  if (!base) throw new Error('These refs have no common ancestor in the local repository.');
+  const revision = `${base}:${head}`;
+  if (revision === previousRevision) return { revision };
+  const patch = await trackedPatch(executable, root, base, head);
+  return { revision, files: summarizeFiles(parseTracked(patch)) };
+}
+
+module.exports = {
+  baseFileLines, branchSnapshot, git, relativePath, repositoryPath, repositoryRoot, resolveCommit, snapshot
+};
