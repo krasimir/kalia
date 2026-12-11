@@ -31,7 +31,7 @@ Run **Kalia: Open Code Reviewer** from the Command Palette and pick a Git projec
 ![Kalia Code Reviewer showing a split Git diff, change totals, and the file checklist inside an editor tab](./screenshots/code-reviewer.png)
 
 - **Read the diff.** See file and line totals, then switch between **Split** and **Inline** layouts.
-- **Track your review.** Check files or entire folders to hide their diffs. A file returns for review if you edit it again.
+- **Track your review.** Check a file in its diff header or the sidebar, or check an entire folder in the sidebar. Reviewed diffs are hidden, and a file returns if you edit it again.
 - **Leave notes.** Use **+** beside a line, or choose **Show full file** to reach unchanged lines outside the diff. Save with **Cmd+S** on macOS or **Ctrl+S** on Windows and Linux.
 
 Open **Notes → Copy All** to copy one `file:line - comment` entry per line for a handoff. Notes live in local VS Code storage for each repo. Kalia removes a note when its line changes or can no longer be identified and clears the repo’s notes when `HEAD` changes. The reviewer needs Git access and a trusted workspace.

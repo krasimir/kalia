@@ -168,11 +168,14 @@ function treeModel() {
 }
 
 function changeChecks(entries, value) {
+  const section = document.activeElement?.closest('.file-header .check')?.closest('.diff-file');
+  const nextCheck = section?.nextElementSibling?.querySelector('.file-header .check');
   for (const entry of entries) {
     if (value) checked.add(entry.path);
     else checked.delete(entry.path);
   }
   render();
+  if (section && !section.isConnected) (nextCheck || diff).focus({ preventScroll: true });
   vscode.postMessage({
     type: 'check', checked: value,
     entries: entries.map(({ path, fingerprint }) => ({ path, fingerprint }))
@@ -441,7 +444,7 @@ function createSection(file, expanded = true) {
   const title = element('span', 'file-path',
     file.previousPath ? `${file.previousPath} → ${file.path}` : file.path);
   title.title = title.textContent;
-  header.append(title);
+  header.append(checkbox(file.path, `diff-check:${file.path}`, [file]), title);
   if (file.baseBlob) header.append(fullFileButton(section, file));
   header.append(statusLabel(file));
   section.append(header);
