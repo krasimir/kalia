@@ -1,22 +1,43 @@
 # Kalia
 
-Kalia is a dark theme for [Visual Studio Code](https://code.visualstudio.com/).
+Kalia brings two color themes and a Git code reviewer to Visual Studio Code. Switch between **Kalia** and **Kalia Light**, or review a project’s working-tree changes and collect notes in a single editor tab.
 
-- Pastel colors near monochromic. Contextual syntax-highlighting.
-- Balanced contrast. Carefully selected styling to help you focus on the code's flow.
+## Install
 
-![Kalia VSCode Theme](./kalia.png)
+Install [Kalia from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=krasimir.kalia). Kalia requires VS Code 1.74 or newer.
 
-## Installation
+## Color themes
 
-Install [Kalia from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=krasimir.kalia), then select **Kalia** from the **Preferences: Color Theme** picker.
+Open **Extensions → Kalia → Extension Settings** and toggle **Use Light Theme**. You can also choose either theme from **Preferences: Color Theme** in the Command Palette.
 
-## How to develop the theme
+If VS Code follows your system appearance, select **Kalia** and **Kalia Light** as its preferred dark and light themes.
 
-1. Open this folder in VS Code and press **F5** to launch the Extension Development Host.
-2. Select **Kalia** from the **Preferences: Color Theme** picker in the new window.
-3. Open a file from `demo/` or your own project in that window. Edit `themes/Kalia-color-theme.json` in the original window to preview changes live.
+### Kalia
 
-## Package a local build
+A near-black workbench with muted syntax colors and pastel highlights.
 
-With Node.js 22 or newer, run `npm run release` to create a `.vsix` in `dist/`. In VS Code, run **Extensions: Install from VSIX** and select that file.
+![Kalia dark theme showing TypeScript in VS Code](./kalia.png)
+
+### Kalia Light
+
+A warm ivory editor with charcoal text, teal functions, plum keywords, and green strings.
+
+![Kalia Light showing the same TypeScript file in VS Code](./screenshots/kalia-light.png)
+
+## Code Reviewer
+
+Run **Kalia: Open Code Reviewer** from the Command Palette and pick a Git project in your workspace. The reviewer compares `HEAD` with the working tree, including staged and unstaged changes, untracked files, and unsaved edits.
+
+![Kalia Code Reviewer showing a split Git diff, change totals, and the file checklist inside an editor tab](./screenshots/code-reviewer.png)
+
+- **Read the diff.** See file and line totals, then switch between **Split** and **Inline** layouts.
+- **Track your review.** Check files or entire folders to hide their diffs. A file returns for review if you edit it again.
+- **Leave notes.** Use **+** beside a line, or choose **Show full file** to reach unchanged lines outside the diff. Save with **Cmd+S** on macOS or **Ctrl+S** on Windows and Linux.
+
+Open **Notes → Copy All** to copy one `file:line - comment` entry per line for a handoff. Notes live in local VS Code storage for each repo. Kalia removes a note when its line changes or can no longer be identified and clears the repo’s notes when `HEAD` changes. The reviewer needs Git access and a trusted workspace.
+
+## Develop locally
+
+Open this repo in VS Code and press **F5** to launch the Extension Development Host. Use the files in [`demo/`](./demo/) to preview theme changes, or open a Git repository in that window to try the reviewer.
+
+Run `npm test` to check the reviewer. With Node.js 22 or newer, run `npm run release` to create a VSIX in `dist/`. Install it with **Extensions: Install from VSIX**.

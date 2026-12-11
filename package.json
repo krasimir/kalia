@@ -1,12 +1,14 @@
 {
   "name": "kalia",
   "displayName": "Kalia",
-  "description": "A thoughtful VS Code color theme",
+  "description": "Dark and light color themes with an editor-tab Git code reviewer for VS Code",
   "publisher": "krasimir",
-  "version": "2.3.3",
+  "version": "3.0.0",
   "keywords": [
     "theme",
     "dark",
+    "light",
+    "code review",
     "kalia"
   ],
   "icon": "icon.jpg",
@@ -15,17 +17,55 @@
     "url": "https://github.com/krasimir/kalia"
   },
   "engines": {
-    "vscode": "^1.42.0"
+    "vscode": "^1.74.0"
+  },
+  "main": "./src/extension.js",
+  "browser": "./src/browser.js",
+  "activationEvents": ["onStartupFinished"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The Code Reviewer runs Git in trusted workspaces."
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "The Code Reviewer requires a Git repository on disk."
+    }
   },
   "categories": [
-    "Themes"
+    "Themes",
+    "Other"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Kalia",
+      "properties": {
+        "kalia.useLightTheme": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "markdownDescription": "Switch between Kalia Light and Kalia (dark) in manual theme mode. When #window.autoDetectColorScheme# is enabled, use VS Code’s preferred dark and light theme settings."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "kalia.openCodeReviewer",
+        "title": "Open Code Reviewer",
+        "category": "Kalia"
+      }
+    ],
     "themes": [
       {
         "label": "Kalia",
         "uiTheme": "vs-dark",
         "path": "./themes/Kalia-color-theme.json"
+      },
+      {
+        "label": "Kalia Light",
+        "uiTheme": "vs",
+        "path": "./themes/Kalia-light-color-theme.json"
       }
     ]
   },
@@ -34,6 +74,7 @@
     "theme": "dark"
   },
   "scripts": {
+    "test": "node --test",
     "release": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --githubBranch master --out dist"
   }
 }

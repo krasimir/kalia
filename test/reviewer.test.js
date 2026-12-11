@@ -1,0 +1,265 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { baseFileLines, repositoryPath, snapshot } = require('../src/git-review');
+const { ReviewState } = require('../src/review-state');
+const { ReviewNotes } = require('../src/review-notes');
+
+async function repository(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kalia-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.name', 'Kalia');
+  git('config', 'user.email', 'kalia@example.com');
+  git('config', 'core.autocrlf', 'false');
+  const write = async (name, content) => {
+    const file = path.join(root, name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+  };
+  const readSnapshot = buffers => snapshot('git', root, buffers);
+  return { root, git, write, readSnapshot, read: async buffers => (await readSnapshot(buffers)).files };
+}
+
+test('reads staged, unstaged, renamed, deleted, untracked and binary changes', async t => {
+  const repo = await repository(t);
+  await repo.write('rename me.txt', 'moved\n');
+  await repo.write('gone.txt', 'removed\n');
+  await repo.write('nested/work.txt', 'old\n');
+  await repo.write('bin.dat', Buffer.from([0, 1]));
+  await repo.write('.gitignore', 'ignore.txt\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  repo.git('mv', 'rename me.txt', 'renamed file.txt');
+  await fs.unlink(path.join(repo.root, 'gone.txt'));
+  await repo.write('nested/work.txt', 'staged\n');
+  repo.git('add', 'nested/work.txt');
+  await repo.write('nested/work.txt', 'working\n');
+  await repo.write('bin.dat', Buffer.from([0, 2]));
+  await repo.write('new.txt', 'untracked\n');
+  await repo.write('ignore.txt', 'ignored\n');
+
+  const files = new Map((await repo.read()).map(file => [file.path, file]));
+  assert.equal(files.size, 5);
+  assert.equal(files.get('gone.txt').status, 'D');
+  assert.deepEqual(files.get('gone.txt').lineChanges, { added: 0, edited: 0, deleted: 1 });
+  assert.equal(files.get('renamed file.txt').previousPath, 'rename me.txt');
+  assert.match(files.get('nested/work.txt').hunks, /-old\n\+working/);
+  assert.deepEqual(files.get('nested/work.txt').lineChanges, { added: 0, edited: 1, deleted: 0 });
+  assert.match(files.get('new.txt').hunks, /\+untracked/);
+  assert.deepEqual(files.get('new.txt').lineChanges, { added: 1, edited: 0, deleted: 0 });
+  assert.equal(files.get('bin.dat').note, 'Binary file changed.');
+  assert.deepEqual(files.get('bin.dat').lineChanges, { added: 0, edited: 0, deleted: 0 });
+
+  await repo.write('bin.dat', Buffer.from([0, 3]));
+  const updated = (await repo.read()).find(file => file.path === 'bin.dat');
+  assert.notEqual(updated.fingerprint, files.get('bin.dat').fingerprint);
+});
+
+test('a bulk check gets invalidated only for changed files, including unsaved edits', async t => {
+  const repo = await repository(t);
+  await repo.write('folder/a.txt', 'base\n');
+  await repo.write('folder/nested/b.txt', 'base\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('folder/a.txt', 'first\n');
+  await repo.write('folder/nested/b.txt', 'first\n');
+
+  const review = new ReviewState();
+  const first = await repo.read();
+  review.update(first);
+  review.setChecked(first, true);
+  assert.deepEqual(review.getChecks(), ['folder/a.txt', 'folder/nested/b.txt']);
+
+  const dirty = await repo.read(new Map([['folder/a.txt', 'edited before save\n']]));
+  assert.match(dirty[0].hunks, /\+edited before save/);
+  assert.deepEqual(dirty[0].lineChanges, { added: 0, edited: 1, deleted: 0 });
+  review.update(dirty);
+  review.setChecked(first, true);
+  assert.deepEqual(review.getChecks(), ['folder/nested/b.txt'], 'stale checkbox events cannot check newer edits');
+
+  review.setChecked([dirty[0]], true);
+  await repo.write('folder/a.txt', 'edited before save\n');
+  assert.equal(review.update(await repo.read()), false, 'saving identical content preserves checks');
+  assert.deepEqual(review.getChecks(), ['folder/nested/b.txt', 'folder/a.txt']);
+
+  await repo.write('folder/a.txt', 'base\n');
+  review.update(await repo.read());
+  await repo.write('folder/a.txt', 'edited before save\n');
+  review.update(await repo.read());
+  assert.deepEqual(review.getChecks(), ['folder/nested/b.txt']);
+});
+
+test('reviews an unborn repository and an unsaved edit in a clean tracked file', async t => {
+  const repo = await repository(t);
+  await repo.write('staged.txt', 'staged\n');
+  repo.git('add', 'staged.txt');
+  await repo.write('untracked.txt', 'untracked\n');
+  assert.deepEqual((await repo.read()).map(file => file.status), ['A', 'A']);
+
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  const [dirty] = await repo.read(new Map([['staged.txt', 'edited\n']]));
+  assert.equal(dirty.path, 'staged.txt');
+  assert.equal(dirty.status, 'M');
+  assert.match(dirty.hunks, /-staged\n\+edited/);
+  await repo.write('staged.txt', 'edited\n');
+  const [saved] = await repo.read();
+  assert.equal(saved.fingerprint, dirty.fingerprint);
+});
+
+test('keeps neighboring patches attached to the right file across a type change', { skip: process.platform === 'win32' }, async t => {
+  const repo = await repository(t);
+  await repo.write('a.txt', 'original file\n');
+  await repo.write('z.txt', 'original neighboring file\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+
+  await fs.unlink(path.join(repo.root, 'a.txt'));
+  await fs.symlink('z.txt', path.join(repo.root, 'a.txt'));
+  await repo.write('z.txt', 'updated neighboring file\n');
+  const [typeChange, neighbor] = await repo.read();
+  assert.equal(typeChange.status, 'T');
+  assert.match(typeChange.hunks, /\+z\.txt/);
+  assert.match(neighbor.hunks, /\+updated neighboring file/);
+});
+
+test('matches editor buffers opened through a workspace folder alias', () => {
+  const root = path.resolve('physical', 'project');
+  const local = path.resolve('workspace', 'alias');
+  const canonical = path.join(root, 'packages', 'app');
+  const locations = [{ local, canonical }];
+  assert.equal(repositoryPath(root, path.join(local, 'src', 'main.js'), locations), 'packages/app/src/main.js');
+  assert.equal(repositoryPath(root, path.join(root, 'README.md'), locations), 'README.md');
+  assert.equal(repositoryPath(root, path.resolve('workspace', 'other.js'), locations), undefined);
+});
+
+test('counts edits within a change block and counts separate additions and deletions independently', async t => {
+  const repo = await repository(t);
+  await repo.write('stats.txt', 'delete me\nalpha\nold version\nbeta\nend');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('stats.txt', 'alpha\nnew version\nnew in the same block\nbeta\nadded near end\nend');
+
+  const [file] = await repo.read();
+  assert.deepEqual(file.lineChanges, { added: 2, edited: 1, deleted: 1 });
+});
+
+test('notes follow their exact lines across other edits and remain available after reopening', async t => {
+  const repo = await repository(t);
+  const base = 'header one\nheader two\nheader three\nold target\nfooter\n';
+  const changed = base.replace('old target', 'new target');
+  await repo.write('src/a.txt', base);
+  await repo.write('src/b.txt', 'before\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('src/a.txt', changed);
+  await repo.write('src/b.txt', 'after\n');
+
+  let notes = new ReviewNotes();
+  const first = await repo.readSnapshot();
+  const firstFiles = new Map(first.files.map(file => [file.path, file]));
+  notes.update(first.revision, firstFiles);
+  const target = { path: 'src/a.txt', side: 'new', line: 4, fingerprint: first.files[0].fingerprint };
+  assert.equal(notes.save(firstFiles, { ...target, revision: first.revision, comment: 'Check the name\nAny alternatives?' }), true);
+  assert.equal(notes.save(firstFiles, {
+    path: 'src/b.txt', side: 'new', line: 1, fingerprint: first.files[1].fingerprint,
+    revision: first.revision, comment: 'Check the other file'
+  }), true);
+
+  notes = new ReviewNotes(JSON.parse(JSON.stringify(notes.savedState())));
+  const shifted = 'new header\n' + changed;
+  const second = await repo.readSnapshot(new Map([['src/a.txt', shifted]]));
+  const secondFiles = new Map(second.files.map(file => [file.path, file]));
+  notes.update(second.revision, secondFiles);
+  assert.equal(notes.format(), 'src/a.txt:5 - Check the name Any alternatives?\nsrc/b.txt:1 - Check the other file');
+  assert.equal(notes.save(secondFiles, { ...target, revision: second.revision, comment: 'Stale click' }), false);
+
+  const third = await repo.readSnapshot(new Map([['src/a.txt', shifted.replace('new target', 'rewritten target')]]));
+  notes.update(third.revision, new Map(third.files.map(file => [file.path, file])));
+  assert.equal(notes.format(), 'src/b.txt:1 - Check the other file');
+
+  repo.git('commit', '--allow-empty', '-qm', 'new review');
+  const fourth = await repo.readSnapshot();
+  notes.update(fourth.revision, new Map(fourth.files.map(file => [file.path, file])));
+  assert.equal(fourth.files.length, 2, 'the commit leaves the dirty files intact');
+  assert.equal(notes.format(), '');
+  assert.equal(notes.savedState(), undefined);
+});
+
+test('notes on repeated lines and deletions only survive when their own change remains', async t => {
+  const repo = await repository(t);
+  await repo.write('repeat.txt', 'header\nfooter\n');
+  await repo.write('removed.txt', 'header\nremoved\nfooter\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('repeat.txt', 'header\nduplicate\nduplicate\nfooter\n');
+  await repo.write('removed.txt', 'header\nfooter\n');
+  const first = await repo.readSnapshot();
+  const files = new Map(first.files.map(file => [file.path, file]));
+  const notes = new ReviewNotes();
+  notes.update(first.revision, files);
+
+  function save(path, side, line, comment) {
+    return notes.save(files, { path, side, line, comment, revision: first.revision,
+      fingerprint: files.get(path).fingerprint });
+  }
+
+  assert.equal(save('repeat.txt', 'new', 2, 'First'), true);
+  assert.equal(save('repeat.txt', 'new', 3, 'Second'), true);
+  assert.equal(save('removed.txt', 'old', 2, 'Deletion'), true);
+  assert.equal(notes.format(), 'removed.txt:2 - Deletion\nrepeat.txt:2 - First\nrepeat.txt:3 - Second');
+  await repo.write('repeat.txt', 'header\nchanged\nduplicate\nfooter\n');
+  await repo.write('removed.txt', 'header\nreplacement\nfooter\n');
+
+  const next = await repo.readSnapshot();
+  notes.update(next.revision, new Map(next.files.map(file => [file.path, file])));
+  assert.equal(notes.format(), 'repeat.txt:3 - Second');
+});
+
+test('notes on unchanged lines survive shifted context and disappear when their own line changes', async t => {
+  const repo = await repository(t);
+  const original = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
+  const dirty = original.replace('line 2\n', 'first change\n');
+  await repo.write('context.txt', original);
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('context.txt', dirty);
+
+  const notes = new ReviewNotes();
+  async function refresh(buffers) {
+    const { revision, files } = await repo.readSnapshot(buffers);
+    const changedFiles = new Map(files.map(file => [file.path, file]));
+    notes.update(revision, changedFiles);
+    return changedFiles;
+  }
+
+  const files = await refresh();
+  const file = files.get('context.txt');
+  assert.match(file.hunks, / line 3\n/);
+  assert.doesNotMatch(file.hunks, / line 18\n/);
+  const lines = await baseFileLines('git', repo.root, file.baseBlob);
+  assert.equal(lines.length, 20);
+
+  const target = { path: file.path, revision: notes.revision, fingerprint: file.fingerprint, side: 'new' };
+  const visible = { ...target, baseLine: 3, line: 3, comment: 'Visible context' };
+  const outside = { ...target, baseLine: 18, line: 18, comment: 'Outside the diff' };
+  assert.equal(notes.save(files, visible), true);
+  assert.equal(notes.save(files, outside), false);
+  assert.equal(notes.save(files, outside, lines.length), true);
+  assert.equal(notes.save(files, { ...outside, baseLine: 2, line: 2 }, lines.length), false);
+
+  const shifted = 'inserted line\n' + dirty;
+  await refresh(new Map([[file.path, shifted]]));
+  assert.equal(notes.format(), 'context.txt:4 - Visible context\ncontext.txt:19 - Outside the diff');
+  await refresh(new Map([[file.path, shifted.replace('line 18\n', 'edited line 18\n')]]));
+  assert.equal(notes.format(), 'context.txt:4 - Visible context');
+
+  await repo.write(file.path, original);
+  assert.equal((await refresh()).size, 0);
+  assert.equal(notes.format(), 'context.txt:3 - Visible context');
+});
