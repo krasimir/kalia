@@ -1,2 +1,0 @@
-(()=>{var t={265:t=>{t.exports={activate:function(t){},deactivate:function(){}}}},r={},e=function e(o){var n=r[o];if(void 0!==n)return n.exports;var a=r[o]={exports:{}};return t[o](a,a.exports,e),a.exports}(265);module.exports=e})();
-//# sourceMappingURL=extension.js.map

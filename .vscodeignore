@@ -1,6 +1,5 @@
 .vscode/**
-.vscode-test/**
 .gitignore
-vsc-extension-quickstart.md
-demo
-imgs
+demo/**
+dist/**
+imgs/**

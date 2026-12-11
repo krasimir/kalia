@@ -18,36 +18,14 @@
     "vscode": "^1.42.0"
   },
   "categories": [
-    "Themes",
-    "Languages"
+    "Themes"
   ],
-  "activationEvents": [
-    "onLanguage:typescript",
-    "onLanguage:typescriptreact",
-    "onLanguage:javascript",
-    "onLanguage:javascriptreact"
-  ],
-  "main": "./out/extension.js",
   "contributes": {
     "themes": [
       {
         "label": "Kalia",
         "uiTheme": "vs-dark",
         "path": "./themes/Kalia-color-theme.json"
-      }
-    ],
-    "commands": [
-      {
-        "command": "Kalia.goto",
-        "title": "Kalia goto"
-      }
-    ],
-    "keybindings": [
-      {
-        "command": "Kalia.goto",
-        "key": "ctrl+g ctrl+g",
-        "mac": "cmd+g cmd+g",
-        "when": "editorTextFocus"
       }
     ]
   },
@@ -56,23 +34,6 @@
     "theme": "dark"
   },
   "scripts": {
-    "build:client": "webpack --mode production --config webpack.config.client.js",
-    "build:server": "webpack --mode production --config webpack.config.server.js",
-    "release": "yarn build:client && yarn build:server && ./node_modules/.bin/vsce package -o ./dist",
-    "dev": "tsc -b -w",
-    "test": "node ./__tests__/index.js"
-  },
-  "devDependencies": {
-    "@types/lodash": "4.17.10",
-    "@types/node": "22.7.6",
-    "@types/vscode": "1.42.0",
-    "lodash": "4.17.21",
-    "ts-loader": "9.5.1",
-    "typescript": "5.6.3",
-    "vscode-languageclient": "9.0.1",
-    "vscode-languageserver": "9.0.1",
-    "webpack": "5.95.0",
-    "webpack-cli": "5.1.4",
-    "@vscode/vsce": "2.19.0"
+    "release": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --githubBranch master --out dist"
   }
 }
