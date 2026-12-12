@@ -52,12 +52,13 @@ async function pushTrackingRef(executable, root, { remote, branch }) {
 }
 
 async function gitReviewerState(executable, root) {
-  const [context, staged, head] = await Promise.all([
+  const [context, staged, revision] = await Promise.all([
     gitActionContext(executable, root),
     git(executable, root, ['diff', '--cached', '--name-only', '-z', '--no-ext-diff',
       '--ignore-submodules=none', '--diff-filter=ACDMRT', '--']),
     git(executable, root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { allowedExit: [1] })
   ]);
+  const head = revision.trim();
   const stagedFiles = staged.split('\0').filter(Boolean).length;
   if (!head) return { ...context, stagedFiles, unpushedCommits: 0 };
 
@@ -69,18 +70,19 @@ async function gitReviewerState(executable, root) {
     // A branch with no tracking ref can share history already published to this remote.
     published = trackedCommit.trim() || `--remotes=${push.remote}`;
   }
-  const ahead = await git(executable, root, ['rev-list', '--count', head.trim(), '--not', published, '--']);
-  return { ...context, stagedFiles, unpushedCommits: Number(ahead.trim()) };
+  const ahead = await git(executable, root, ['rev-list', '--count', head, '--not', published, '--']);
+  return { ...context, head, stagedFiles, unpushedCommits: Number(ahead.trim()) };
 }
 
 async function runGitAction(executable, root, request, report) {
   const { action, branch, push } = request;
+  const pushes = action === 'push' || action === 'push-only';
   const message = typeof request.message === 'string' ? request.message.trim() : '';
-  if (!['stage', 'commit', 'push'].includes(action)) return { status: 'Unknown Git action.' };
-  if (action !== 'stage' && !message) return { status: 'Enter a commit message.' };
+  if (!['stage', 'commit', 'push', 'push-only'].includes(action)) return { status: 'Unknown Git action.' };
+  if ((action === 'commit' || action === 'push') && !message) return { status: 'Enter a commit message.' };
 
   async function checkContext() {
-    if (action !== 'push') {
+    if (!pushes) {
       if (await currentBranch(executable, root) !== branch) throw new Error('The checked-out branch changed. Open the action again.');
       return;
     }
@@ -97,26 +99,32 @@ async function runGitAction(executable, root, request, report) {
   try {
     await checkContext();
 
-    step = 'Staging';
-    report('Staging files…');
-    await git(executable, root, ['add', '--all', '--']);
-    staged = true;
-    if (action === 'stage') return { status: 'All files staged.', staged };
+    if (action !== 'push-only') {
+      step = 'Staging';
+      report('Staging files…');
+      await git(executable, root, ['add', '--all', '--']);
+      staged = true;
+      if (action === 'stage') return { status: 'All files staged.', staged };
 
-    step = 'Commit';
-    report('Creating commit…');
-    await checkContext();
-    await git(executable, root, ['commit', '--file=-'], { input: message });
-    committed = true;
-    if (action === 'commit') return { status: 'Commit created.', committed };
+      step = 'Commit';
+      report('Creating commit…');
+      await checkContext();
+      await git(executable, root, ['commit', '--file=-'], { input: message });
+      committed = true;
+      if (action === 'commit') return { status: 'Commit created.', committed };
+    }
 
     step = 'Push';
-    report(`Pushing to ${push.branch} on ${push.remote}…`);
     const commit = (await git(executable, root, ['rev-parse', '--verify', `${heads}${branch}`])).trim();
+    if (action === 'push-only' && commit !== request.head) {
+      throw new Error('The commits to push changed. Review the updated count and try again.');
+    }
     await checkContext();
+    report(`Pushing to ${push.branch} on ${push.remote}…`);
     await git(executable, root, ['push', '--no-mirror', '--no-follow-tags', '--recurse-submodules=no',
       '--', push.remote, `${commit}:${heads}${push.branch}`], { env: { GIT_TERMINAL_PROMPT: '0' } });
-    return { status: `Commit pushed to ${push.branch} on ${push.remote}.`, committed };
+    const status = committed ? `Commit pushed to ${push.branch} on ${push.remote}.` : `Pushed to ${push.remote}/${push.branch}.`;
+    return { status, committed };
   } catch (error) {
     const detail = error.stderr?.trim() || error.stdout?.trim() || error.message;
     const completed = committed ? 'Commit created locally. ' : staged ? 'Files staged. ' : '';

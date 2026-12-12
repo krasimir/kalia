@@ -19,10 +19,12 @@ const noteLocation = document.querySelector('#note-location');
 const noteText = document.querySelector('#note-text');
 const deleteNote = document.querySelector('#delete-note');
 const gitView = document.querySelector('#git-view');
+const gitRepo = document.querySelector('#git-repo');
 const gitBranch = document.querySelector('#git-branch');
 const gitChanges = document.querySelector('#git-changes');
 const gitActions = document.querySelector('#git-actions');
 const gitActionButtons = gitActions.querySelectorAll('button');
+const gitPushOnly = document.querySelector('#git-push-only');
 const gitForm = document.querySelector('#git-form');
 const gitMessage = document.querySelector('#git-message');
 const gitTarget = document.querySelector('#git-target');
@@ -90,9 +92,8 @@ function selectSidebar(view) {
 
 function renderGit() {
   const busy = gitBusy || gitPending;
-  gitBranch.textContent = gitState ? (gitState.branch ? `Current branch · ${gitState.branch}` : 'Detached HEAD') :
-    gitError ? 'Could not read Git status.' : 'Reading the current branch…';
-  const { stagedFiles, unpushedCommits } = gitState || {};
+  gitBranch.textContent = gitState ? gitState.branch || 'Detached HEAD' : gitError ? 'Unavailable' : 'Loading…';
+  const { stagedFiles, unpushedCommits, push } = gitState || {};
   const changes = [];
   if (stagedFiles) changes.push(`${stagedFiles} ${stagedFiles === 1 ? 'file' : 'files'} staged`);
   if (unpushedCommits) changes.push(`${unpushedCommits} unpushed ${unpushedCommits === 1 ? 'commit' : 'commits'}`);
@@ -101,8 +102,10 @@ function renderGit() {
 
   gitForm.hidden = !gitDraft;
   gitActions.hidden = Boolean(gitDraft);
+  gitPushOnly.hidden = !push || !unpushedCommits;
+  gitPushOnly.textContent = gitPushOnly.hidden ? '' : `Push ${numberFormat.format(unpushedCommits)} to ${push.remote}/${push.branch}`;
   for (const button of gitActionButtons) {
-    button.disabled = !gitState || busy || (button.dataset.gitAction === 'push' && !gitState.push);
+    button.disabled = !gitState || busy || button.hidden || (button.dataset.gitAction === 'push' && !push);
   }
 
   const targetsPush = gitDraft?.action === 'push';
@@ -657,6 +660,7 @@ for (const button of gitActionButtons) {
   button.addEventListener('click', () => {
     const request = { action: button.dataset.gitAction, branch: gitState.branch, push: gitState.push };
     if (request.action === 'stage') submitGit(request);
+    else if (request.action === 'push-only') submitGit({ ...request, head: gitState.head });
     else {
       gitDraft = request;
       renderGit();
@@ -687,6 +691,7 @@ document.querySelector('#review-mode').addEventListener('click', () => vscode.po
 refreshButton.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'snapshot') {
+    gitRepo.textContent = data.repo;
     comparisonLabel.textContent = data.pair || 'HEAD → Working Tree';
     comparisonLabel.title = data.pair ? `${data.pair} (from the common ancestor)` :
       comparisonLabel.textContent;

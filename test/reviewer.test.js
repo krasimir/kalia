@@ -361,6 +361,42 @@ test('Git actions push only the shown branch and retain the commit after a rejec
   assert.equal((await gitReviewerState('git', repo.root)).unpushedCommits, 1);
 });
 
+test('push-only sends the displayed branch tip without staging or committing', async t => {
+  const remote = await repository(t);
+  const repo = await repository(t);
+  const state = () => gitReviewerState('git', repo.root);
+  const push = shown => runGitAction('git', repo.root, { ...shown, action: 'push-only' }, () => {});
+  const destination = 'refs/heads/review/publish';
+  repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
+  repo.git('remote', 'add', 'fork', remote.root);
+  repo.git('config', 'push.default', 'upstream');
+  await repo.write('file.txt', 'original\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'Published base');
+  repo.git('push', '--set-upstream', 'fork', `HEAD:${destination}`);
+  const published = remote.git('rev-parse', destination);
+  repo.git('commit', '--allow-empty', '-qm', 'First local commit');
+  const stale = await state();
+  assert.equal(stale.unpushedCommits, 1);
+  repo.git('commit', '--allow-empty', '-qm', 'Second local commit');
+  assert.match((await push(stale)).status, /commits to push changed/);
+  assert.equal(remote.git('rev-parse', destination), published);
+
+  await repo.write('file.txt', 'staged\n');
+  repo.git('add', 'file.txt');
+  await repo.write('file.txt', 'unstaged\n');
+  const current = await state();
+  assert.equal(current.unpushedCommits, 2);
+  assert.equal((await push(current)).status, 'Pushed to fork/review/publish.');
+  assert.equal(remote.git('rev-parse', destination).trim(), current.head);
+  assert.equal(repo.git('rev-parse', 'HEAD').trim(), current.head);
+  assert.equal(repo.git('show', ':file.txt'), 'staged\n');
+  assert.equal(repo.git('status', '--porcelain'), 'MM file.txt\n');
+  const after = await state();
+  assert.equal(after.stagedFiles, 1);
+  assert.equal(after.unpushedCommits, 0);
+});
+
 test('a new push branch counts commits absent from the chosen remote', async t => {
   const repo = await repository(t);
   repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');

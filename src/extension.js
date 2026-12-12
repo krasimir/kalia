@@ -144,10 +144,14 @@ function webviewHtml(webview, media) {
       </section>
       <section id="git-view" class="sidebar-view" aria-label="Git actions" hidden>
         <div class="git-content">
-          <p id="git-branch">Reading the current branch…</p>
+          <div>
+            <p><strong>Repo:</strong> <span id="git-repo">…</span></p>
+            <p><strong>Branch:</strong> <span id="git-branch">Loading…</span></p>
+          </div>
           <p id="git-changes" role="status"></p>
           <p class="git-hint">Git uses saved files in this repository.</p>
           <div id="git-actions" class="git-actions">
+            <button id="git-push-only" type="button" class="text-button" data-git-action="push-only" aria-describedby="git-changes" hidden disabled></button>
             <button type="button" class="text-button" data-git-action="stage" disabled>Stage All Files</button>
             <button type="button" class="text-button" data-git-action="commit" disabled>Stage and Commit</button>
             <button type="button" class="text-button" data-git-action="push" disabled>Stage, Commit and Push</button>
@@ -203,7 +207,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
     if (ready && !disposed) {
       void panel.webview.postMessage({
         type: 'snapshot', files: [...review.files.values()], checked: review.getChecks(), failure, loaded,
-        revision: notes.revision, notes: loaded ? notes.list() : [], pair
+        revision: notes.revision, notes: loaded ? notes.list() : [], pair, repo: label
       });
     }
   }
