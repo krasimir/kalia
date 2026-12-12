@@ -104,7 +104,7 @@ async function runGitAction(executable, root, request, report) {
       report('Staging files…');
       await git(executable, root, ['add', '--all', '--']);
       staged = true;
-      if (action === 'stage') return { status: 'All files staged.', staged };
+      if (action === 'stage') return { status: 'All files staged.', transient: true };
 
       step = 'Commit';
       report('Creating commit…');
@@ -124,7 +124,7 @@ async function runGitAction(executable, root, request, report) {
     await git(executable, root, ['push', '--no-mirror', '--no-follow-tags', '--recurse-submodules=no',
       '--', push.remote, `${commit}:${heads}${push.branch}`], { env: { GIT_TERMINAL_PROMPT: '0' } });
     const status = committed ? `Commit pushed to ${push.branch} on ${push.remote}.` : `Pushed to ${push.remote}/${push.branch}.`;
-    return { status, committed };
+    return { status, committed, transient: true };
   } catch (error) {
     const detail = error.stderr?.trim() || error.stdout?.trim() || error.message;
     const completed = committed ? 'Commit created locally. ' : staged ? 'Files staged. ' : '';

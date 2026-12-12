@@ -149,7 +149,6 @@ function webviewHtml(webview, media) {
             <p><strong>Branch:</strong> <span id="git-branch">Loading…</span></p>
           </div>
           <p id="git-changes" role="status"></p>
-          <p class="git-hint">Git uses saved files in this repository.</p>
           <div id="git-actions" class="git-actions">
             <button id="git-push-only" type="button" class="text-button" data-git-action="push-only" aria-describedby="git-changes" hidden disabled></button>
             <button type="button" class="text-button" data-git-action="stage" disabled>Stage All Files</button>
@@ -255,7 +254,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
       });
       gitStatus = result.status;
       sendGit('git-result', result);
-      if (result.staged && !disposed) {
+      if (result.transient && !disposed) {
         gitStatusTimer = setTimeout(() => {
           gitStatus = '';
           sendGit('git-feedback', { status: gitStatus });
