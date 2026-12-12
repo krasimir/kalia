@@ -418,7 +418,7 @@ function populateSection(section) {
 }
 
 function fullFileButton(section, file) {
-  const button = element('button', 'full-file-toggle');
+  const button = element('button', 'file-header-button');
   button.type = 'button';
   function updateLabel() {
     const full = expandedFiles.has(file.path);
@@ -439,6 +439,18 @@ function fullFileButton(section, file) {
   return button;
 }
 
+function openFileButton(file) {
+  const button = element('button', 'file-header-button', '↗');
+  button.type = 'button';
+  button.title = 'Open in Editor';
+  button.setAttribute('aria-label', `Open ${file.path} in editor`);
+  button.addEventListener('click', event => {
+    event.preventDefault();
+    vscode.postMessage({ type: 'file-open', path: file.path });
+  });
+  return button;
+}
+
 function createSection(file, expanded = true) {
   const section = element('details', 'diff-file');
   section.open = expanded;
@@ -448,7 +460,7 @@ function createSection(file, expanded = true) {
   title.title = title.textContent;
   header.append(checkbox(file.path, `diff-check:${file.path}`, [file]), title);
   if (file.baseBlob) header.append(fullFileButton(section, file));
-  header.append(statusLabel(file));
+  header.append(openFileButton(file), statusLabel(file));
   section.append(header);
   fileBySection.set(section, file);
   if (expanded) observer.observe(section);

@@ -19,7 +19,7 @@ async function getProjects() {
   const locations = await Promise.all(workspaceFolders.map(async folder => {
     const local = folder.uri.fsPath;
     const canonical = await realpath(local).catch(() => local);
-    return { name: folder.name, local, canonical };
+    return { name: folder.name, local, canonical, uri: folder.uri };
   }));
   locations.sort((a, b) => b.local.length - a.local.length);
   const projects = new Map();
@@ -286,6 +286,37 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
     }
   }
 
+  async function openFile(filePath) {
+    const file = review.files.get(filePath);
+    if (!file) return;
+    const filename = path.resolve(root, file.path);
+    if (relativePath(root, filename) !== file.path) return;
+
+    const document = vscode.workspace.textDocuments.find(({ uri }) =>
+      supportedSchemes.has(uri.scheme) && repositoryPath(root, uri.fsPath, locations) === file.path);
+    let uri = document?.uri;
+    if (!uri) {
+      for (const folder of locations) {
+        const relative = relativePath(folder.canonical, filename);
+        if (!relative) continue;
+        uri = vscode.Uri.joinPath(folder.uri, relative);
+        break;
+      }
+    }
+    uri ||= vscode.Uri.file(filename);
+
+    try {
+      if (!document?.isDirty) {
+        const info = await vscode.workspace.fs.stat(uri);
+        if (info.type & vscode.FileType.Directory) throw new Error('The path is a directory in the current checkout.');
+      }
+      await vscode.commands.executeCommand('vscode.open', uri, { viewColumn: panel.viewColumn, preview: false });
+    } catch (error) {
+      const message = error.code === 'FileNotFound' ? 'The file is missing from the current checkout.' : error.message;
+      void vscode.window.showErrorMessage(`Could not open ${file.path}. ${message}`);
+    }
+  }
+
   function scheduleRefresh(delay = 160) {
     if (disposed) return;
     pending = true;
@@ -332,6 +363,8 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
         }
       } else if (message?.type === 'notes-copy') {
         void copyNotes();
+      } else if (message?.type === 'file-open' && loaded) {
+        void openFile(message.path);
       } else if (message?.type === 'file-context' && loaded) {
         void sendFullFile(message);
       }

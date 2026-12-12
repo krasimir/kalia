@@ -202,14 +202,14 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .diff-scroll:f
 .diff-file[open] .file-header::before { content: '▾'; }
 .file-header .file-path { flex: 1; font-weight: 600; }
 .file-header:hover { background-image: linear-gradient(var(--active), var(--active)); }
-.full-file-toggle {
+.file-header-button {
   border-radius: 3px;
   color: var(--vscode-textLink-foreground, var(--muted));
   flex: 0 0 auto;
   font-size: 0.9em;
   padding: 2px 4px;
 }
-.full-file-toggle:hover { background: var(--active); }
+.file-header-button:hover { background: var(--active); }
 .diff-body {
   border-top: 1px solid var(--border);
   font-family: var(--vscode-editor-font-family, monospace);
