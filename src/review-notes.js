@@ -66,9 +66,7 @@ class ReviewNotes {
   update(revision, files) {
     if (revision !== this.revision) {
       this.revision = revision;
-      const changed = this.notes.size > 0;
-      this.notes.clear();
-      return changed;
+      return this.clear();
     }
 
     let changed = false;
@@ -139,6 +137,12 @@ class ReviewNotes {
 
   delete(id) {
     return this.notes.delete(id);
+  }
+
+  clear() {
+    const changed = this.notes.size > 0;
+    this.notes.clear();
+    return changed;
   }
 
   list() {

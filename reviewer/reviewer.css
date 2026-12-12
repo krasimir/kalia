@@ -4,6 +4,7 @@
   --line-number: var(--vscode-editorLineNumber-foreground, #888);
   --active: var(--vscode-list-hoverBackground, #80808020);
   --side-background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --file-header-height: 32px;
 }
 
 * { box-sizing: border-box; }
@@ -179,7 +180,8 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .diff-scroll:f
 .status-M, .status-T { color: var(--vscode-gitDecoration-modifiedResourceForeground, #bc9756); }
 .status-R { color: var(--vscode-gitDecoration-renamedResourceForeground, #559789); }
 
-.diff-scroll { padding: 10px; }
+.diff-scroll { padding: 0 10px 10px; }
+.diff-scroll::before { content: ''; display: block; height: 10px; }
 .diff-file {
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -188,17 +190,18 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .diff-scroll:f
 }
 .file-header {
   align-items: center;
-  background: var(--vscode-editorStickyScroll-background, var(--side-background));
+  background-color: var(--vscode-editorStickyScroll-background, var(--side-background));
   cursor: pointer;
   display: flex;
   gap: 8px;
-  min-height: 32px;
+  min-height: var(--file-header-height);
   padding: 4px 9px;
 }
+.diff-file[open] .file-header { position: sticky; top: 0; z-index: 1; }
 .file-header::before { content: '▸'; color: var(--muted); }
 .diff-file[open] .file-header::before { content: '▾'; }
 .file-header .file-path { flex: 1; font-weight: 600; }
-.file-header:hover { background: var(--active); }
+.file-header:hover { background-image: linear-gradient(var(--active), var(--active)); }
 .full-file-toggle {
   border-radius: 3px;
   color: var(--vscode-textLink-foreground, var(--muted));
@@ -245,6 +248,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .diff-scroll:f
   min-width: 1.15em;
   padding: 0 2px;
   position: absolute;
+  scroll-margin-top: var(--file-header-height);
   top: 0;
 }
 .line-note:hover, .line-note:focus-visible { background: var(--active); color: var(--vscode-editor-foreground); }

@@ -13,6 +13,7 @@ const notesView = document.querySelector('#notes-view');
 const notesList = document.querySelector('#notes-list');
 const notesFeedback = document.querySelector('#notes-feedback');
 const copyNotes = document.querySelector('#copy-notes');
+const clearNotes = document.querySelector('#clear-notes');
 const noteEditor = document.querySelector('#note-editor');
 const noteLocation = document.querySelector('#note-location');
 const noteText = document.querySelector('#note-text');
@@ -109,6 +110,7 @@ function renderNotes(notes) {
   notesByLine = new Map(notes.map(note => [lineKey(note), note]));
   document.querySelector('[data-sidebar="notes"]').textContent = `Notes (${notes.length})`;
   copyNotes.disabled = !notes.length;
+  clearNotes.disabled = !notes.length;
   if (draft) {
     const current = draft.id && notes.find(note => note.id === draft.id);
     if (draft.revision !== revision || (draft.id && !current)) closeEditor();
@@ -567,13 +569,17 @@ for (const button of sidebarButtons) {
   });
 }
 copyNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-copy' }));
+clearNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-clear', revision }));
 noteEditor.addEventListener('submit', event => {
   event.preventDefault();
   const comment = noteText.value.trim();
   if (draft && comment) vscode.postMessage({ type: 'note-save', ...draft, comment });
 });
 noteEditor.addEventListener('keydown', event => {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
+  const primaryModifier = event.metaKey || event.ctrlKey;
+  const saveWithS = primaryModifier && !event.shiftKey && event.key.toLowerCase() === 's';
+  const saveWithEnter = !primaryModifier && event.shiftKey && event.key === 'Enter';
+  if ((!saveWithS && !saveWithEnter) || event.altKey || event.isComposing) return;
   event.preventDefault();
   event.stopPropagation();
   if (!event.repeat) noteEditor.requestSubmit();

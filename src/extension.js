@@ -126,13 +126,14 @@ function webviewHtml(webview, media) {
       <section id="notes-view" class="sidebar-view" aria-label="Review notes" hidden>
         <div class="notes-toolbar">
           <button id="copy-notes" class="text-button" type="button" disabled>Copy All</button>
+          <button id="clear-notes" class="text-button" type="button" aria-label="Clear all notes" disabled>Clear</button>
           <span id="notes-feedback" role="status"></span>
         </div>
         <form id="note-editor" class="note-editor" hidden>
           <label id="note-location" for="note-text"></label>
           <textarea id="note-text" rows="4" maxlength="4000" required placeholder="Write a note for this line"></textarea>
           <div class="note-actions">
-            <button type="submit" class="text-button primary-button" aria-keyshortcuts="Meta+S Control+S" title="Save note (Cmd+S or Ctrl+S)">Save Note</button>
+            <button type="submit" class="text-button primary-button" aria-keyshortcuts="Meta+S Control+S Shift+Enter" title="Save note (Cmd+S, Ctrl+S, or Shift+Enter)">Save Note</button>
             <button id="cancel-note" type="button" class="text-button">Cancel</button>
             <button id="delete-note" type="button" class="text-button" hidden>Delete</button>
           </div>
@@ -145,7 +146,7 @@ function webviewHtml(webview, media) {
 </html>`;
 }
 
-function openReviewer(context, project, comparison, onChooseReview, onClose) {
+function openReviewer(context, project, comparison, savedNotes, onChooseReview, onClose) {
   const { executable, root, label, locations, repository } = project;
   const media = vscode.Uri.joinPath(context.extensionUri, 'reviewer');
   const pair = comparison && `${comparison.base.label} … ${comparison.head.label}`;
@@ -156,7 +157,7 @@ function openReviewer(context, project, comparison, onChooseReview, onClose) {
   );
   const review = new ReviewState();
   const notesKey = comparison ? `kalia.comparisonNotes:${branchReviewKey(project, comparison)}` : `kalia.reviewNotes:${root}`;
-  const notes = new ReviewNotes(context.globalState.get(notesKey));
+  const notes = new ReviewNotes(savedNotes.has(notesKey) ? savedNotes.get(notesKey) : context.globalState.get(notesKey));
   const originalFiles = new Map();
   const watchers = [];
   let ready = false;
@@ -185,7 +186,10 @@ function openReviewer(context, project, comparison, onChooseReview, onClose) {
   }
 
   function persistNotes() {
-    void context.globalState.update(notesKey, notes.savedState()).then(undefined, error => {
+    const state = notes.savedState();
+    // A reviewer can reopen while VS Code's storage cache still holds an older value.
+    savedNotes.set(notesKey, state);
+    void context.globalState.update(notesKey, state).then(undefined, error => {
       sendNotes(`Could not store review notes. ${error.message}`);
     });
   }
@@ -321,6 +325,11 @@ function openReviewer(context, project, comparison, onChooseReview, onClose) {
           persistNotes();
           sendNotes('Note deleted.', true);
         }
+      } else if (message?.type === 'notes-clear' && loaded && message.revision === notes.revision) {
+        if (notes.clear()) {
+          persistNotes();
+          sendNotes('Notes cleared.');
+        }
       } else if (message?.type === 'notes-copy') {
         void copyNotes();
       } else if (message?.type === 'file-context' && loaded) {
@@ -366,6 +375,7 @@ function openReviewer(context, project, comparison, onChooseReview, onClose) {
 function activate(context) {
   registerThemeToggle(context);
   const panels = new Map();
+  const savedNotes = new Map();
 
   function showReviewer(project, comparison) {
     const key = comparison ? branchReviewKey(project, comparison) : project.root;
@@ -376,7 +386,7 @@ function activate(context) {
       return;
     }
 
-    const reviewer = openReviewer(context, project, comparison,
+    const reviewer = openReviewer(context, project, comparison, savedNotes,
       () => chooseReview(project), () => panels.delete(key));
     panels.set(key, reviewer);
   }

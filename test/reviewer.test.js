@@ -193,6 +193,23 @@ test('notes follow their exact lines across other edits and remain available aft
   assert.equal(notes.savedState(), undefined);
 });
 
+test('clearing notes removes their saved state and keeps the review ready for new notes', () => {
+  const file = { path: 'example.txt', fingerprint: 'diff', hunks: '@@ -1 +1 @@\n-old\n+new\n' };
+  const files = new Map([[file.path, file]]);
+  const note = { path: file.path, fingerprint: file.fingerprint, side: 'new', line: 1,
+    revision: 'head', comment: 'Review this change' };
+  const notes = new ReviewNotes();
+  notes.update(note.revision, files);
+  assert.equal(notes.save(files, note), true);
+
+  const reopened = new ReviewNotes(notes.savedState());
+  assert.equal(reopened.clear(), true);
+  assert.deepEqual(reopened.list(), []);
+  assert.equal(reopened.savedState(), undefined);
+  assert.equal(reopened.clear(), false);
+  assert.equal(reopened.save(files, note), true);
+});
+
 test('notes on repeated lines and deletions only survive when their own change remains', async t => {
   const repo = await repository(t);
   await repo.write('repeat.txt', 'header\nfooter\n');
