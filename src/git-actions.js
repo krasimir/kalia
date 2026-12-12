@@ -33,6 +33,46 @@ async function gitActionContext(executable, root) {
   return { branch, push: { remote, branch: followsUpstream ? upstreamRef.slice(heads.length) : branch } };
 }
 
+async function pushTrackingRef(executable, root, { remote, branch }) {
+  const ref = `${heads}${branch}`;
+  const fetchSpecs = await git(executable, root, ['config', '--null', '--get-all', `remote.${remote}.fetch`], { allowedExit: [1] });
+  for (const spec of fetchSpecs.split('\0')) {
+    const [source, destination] = spec.replace(/^\+/, '').split(':');
+    if (!destination) continue;
+    if (source === ref) return destination;
+    const wildcard = source.indexOf('*');
+    if (wildcard < 0) continue;
+    const prefix = source.slice(0, wildcard);
+    const suffix = source.slice(wildcard + 1);
+    if (ref.startsWith(prefix) && ref.endsWith(suffix) && ref.length >= prefix.length + suffix.length) {
+      return destination.replace('*', () => ref.slice(prefix.length, ref.length - suffix.length));
+    }
+  }
+  return `refs/remotes/${remote}/${branch}`;
+}
+
+async function gitReviewerState(executable, root) {
+  const [context, staged, head] = await Promise.all([
+    gitActionContext(executable, root),
+    git(executable, root, ['diff', '--cached', '--name-only', '-z', '--no-ext-diff',
+      '--ignore-submodules=none', '--diff-filter=ACDMRT', '--']),
+    git(executable, root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { allowedExit: [1] })
+  ]);
+  const stagedFiles = staged.split('\0').filter(Boolean).length;
+  if (!head) return { ...context, stagedFiles, unpushedCommits: 0 };
+
+  const { push } = context;
+  let published = '--remotes';
+  if (push) {
+    const tracking = await pushTrackingRef(executable, root, push);
+    const trackedCommit = await git(executable, root, ['rev-parse', '--verify', '--quiet', `${tracking}^{commit}`], { allowedExit: [1] });
+    // A branch with no tracking ref can share history already published to this remote.
+    published = trackedCommit.trim() || `--remotes=${push.remote}`;
+  }
+  const ahead = await git(executable, root, ['rev-list', '--count', head.trim(), '--not', published, '--']);
+  return { ...context, stagedFiles, unpushedCommits: Number(ahead.trim()) };
+}
+
 async function runGitAction(executable, root, request, report) {
   const { action, branch, push } = request;
   const message = typeof request.message === 'string' ? request.message.trim() : '';
@@ -61,7 +101,7 @@ async function runGitAction(executable, root, request, report) {
     report('Staging files…');
     await git(executable, root, ['add', '--all', '--']);
     staged = true;
-    if (action === 'stage') return { status: 'All files staged.' };
+    if (action === 'stage') return { status: 'All files staged.', staged };
 
     step = 'Commit';
     report('Creating commit…');
@@ -84,4 +124,4 @@ async function runGitAction(executable, root, request, report) {
   }
 }
 
-module.exports = { gitActionContext, runGitAction };
+module.exports = { gitActionContext, gitReviewerState, runGitAction };

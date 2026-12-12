@@ -113,7 +113,7 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
 .git-actions button { text-align: left; }
 .git-hint { color: var(--muted); font-size: 0.9em; }
 #git-branch, #git-target { font-weight: 600; }
-#git-feedback { white-space: pre-wrap; }
+#git-changes, #git-feedback { white-space: pre-wrap; }
 .text-button {
   background: var(--vscode-button-secondaryBackground, var(--active));
   border-radius: 3px;

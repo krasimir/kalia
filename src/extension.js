@@ -4,7 +4,7 @@ const vscode = require('vscode');
 const { registerThemeToggle } = require('./browser');
 const { baseFileLines, branchSnapshot, relativePath, repositoryPath, repositoryRoot, snapshot } = require('./git-review');
 const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('./git-refs');
-const { gitActionContext, runGitAction } = require('./git-actions');
+const { gitReviewerState, runGitAction } = require('./git-actions');
 const { ReviewState } = require('./review-state');
 const { ReviewNotes } = require('./review-notes');
 
@@ -145,6 +145,7 @@ function webviewHtml(webview, media) {
       <section id="git-view" class="sidebar-view" aria-label="Git actions" hidden>
         <div class="git-content">
           <p id="git-branch">Reading the current branch…</p>
+          <p id="git-changes" role="status"></p>
           <p class="git-hint">Git uses saved files in this repository.</p>
           <div id="git-actions" class="git-actions">
             <button type="button" class="text-button" data-git-action="stage" disabled>Stage All Files</button>
@@ -156,7 +157,7 @@ function webviewHtml(webview, media) {
             <textarea id="git-message" rows="4" required></textarea>
             <p id="git-target" hidden></p>
             <div class="form-actions">
-              <button id="git-submit" type="submit" class="text-button primary-button" aria-describedby="git-target"></button>
+              <button id="git-submit" type="submit" class="text-button primary-button" aria-describedby="git-target" aria-keyshortcuts="Meta+S Control+S Shift+Enter" title="Submit (Cmd+S, Ctrl+S, or Shift+Enter)"></button>
               <button id="git-cancel" type="button" class="text-button">Cancel</button>
             </div>
           </form>
@@ -196,6 +197,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
   let gitVisible = false;
   let gitStateTask;
   let gitStatus = '';
+  let gitStatusTimer;
 
   function sendSnapshot() {
     if (ready && !disposed) {
@@ -227,7 +229,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
 
   function refreshGitState() {
     if (!gitVisible || !ready || disposed || gitStateTask) return;
-    gitStateTask = gitActionContext(executable, root).then(state => {
+    gitStateTask = gitReviewerState(executable, root).then(state => {
       sendGit('git-state', { state, busy: gitOperations.has(root), status: gitStatus });
     }, error => {
       sendGit('git-state', { error: error.stderr?.trim() || error.message, busy: gitOperations.has(root), status: gitStatus });
@@ -240,6 +242,8 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
       return;
     }
     gitOperations.add(root);
+    clearTimeout(gitStatusTimer);
+    gitStatus = '';
     try {
       const result = await runGitAction(executable, root, request, status => {
         gitStatus = status;
@@ -247,6 +251,12 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
       });
       gitStatus = result.status;
       sendGit('git-result', result);
+      if (result.staged && !disposed) {
+        gitStatusTimer = setTimeout(() => {
+          gitStatus = '';
+          sendGit('git-feedback', { status: gitStatus });
+        }, 4000);
+      }
     } finally {
       gitOperations.delete(root);
       scheduleRefresh(0);
@@ -462,6 +472,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
   panel.onDidDispose(() => {
     disposed = true;
     clearTimeout(timer);
+    clearTimeout(gitStatusTimer);
     clearInterval(poll);
     for (const watcher of watchers) watcher.dispose();
     onClose();

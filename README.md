@@ -36,7 +36,7 @@ Run **Kalia: Open Code Reviewer** from the Command Palette and pick a Git projec
 
 Open **Notes → Copy All** to copy one `file:line - comment` entry per line for a handoff. Use **Clear** to delete all saved notes in the current review. Notes live in local VS Code storage for each repo. Kalia removes a note when its line changes or can no longer be identified and clears the repo’s notes when `HEAD` changes. The reviewer needs Git access and a trusted workspace.
 
-Open **Git** in the reviewer sidebar to stage all saved changes in the repository, stage and commit with a message, or stage, commit and push. The Git tab shows the checked-out branch. Before submitting a push, the commit form shows the destination branch and remote.
+Open **Git** in the reviewer sidebar to stage all saved changes in the repository, stage and commit with a message, or stage, commit and push. Submit the commit form with **Shift+Enter**, **Cmd+S**, or **Ctrl+S**. The Git tab shows the checked-out branch, staged files, and unpushed commits based on local remote-tracking data. The push form shows its destination branch and remote before you submit.
 
 ### Review a branch
 

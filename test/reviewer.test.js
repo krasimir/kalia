@@ -7,7 +7,7 @@ const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 const { baseFileLines, branchSnapshot, repositoryPath, snapshot } = require('../src/git-review');
 const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('../src/git-refs');
-const { gitActionContext, runGitAction } = require('../src/git-actions');
+const { gitActionContext, gitReviewerState, runGitAction } = require('../src/git-actions');
 const { ReviewState } = require('../src/review-state');
 const { ReviewNotes } = require('../src/review-notes');
 
@@ -286,10 +286,14 @@ test('notes on unchanged lines survive shifted context and disappear when their 
 
 test('Git actions stage the whole working tree and commit with a multiline message', async t => {
   const repo = await repository(t);
+  const state = () => gitReviewerState('git', repo.root);
   repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
   await repo.write('changed.txt', 'before\n');
   await repo.write('gone.txt', 'before\n');
   repo.git('add', '.');
+  const unborn = await state();
+  assert.equal(unborn.stagedFiles, 2);
+  assert.equal(unborn.unpushedCommits, 0);
   repo.git('commit', '-qm', 'base');
   await repo.write('changed.txt', 'after\n');
   await repo.write('added.txt', 'new\n');
@@ -301,6 +305,7 @@ test('Git actions stage the whole working tree and commit with a multiline messa
   const run = (action, message) => runGitAction('git', repo.root, { ...context, action, message }, () => {});
   assert.equal((await run('stage')).status, 'All files staged.');
   assert.equal(repo.git('diff', '--cached', '--name-status').trim(), 'A\tadded.txt\nM\tchanged.txt\nD\tgone.txt');
+  assert.equal((await state()).stagedFiles, 3);
   assert.equal(repo.git('log', '-1', '--format=%s').trim(), 'base');
   await repo.write('added.txt', 'updated after staging\n');
   const message = 'Update working files\n\nExplain the changes.';
@@ -308,6 +313,9 @@ test('Git actions stage the whole working tree and commit with a multiline messa
   assert.equal(repo.git('log', '-1', '--format=%B').trim(), message);
   assert.equal(repo.git('show', 'HEAD:added.txt'), 'updated after staging\n');
   assert.equal(repo.git('status', '--porcelain'), '');
+  const committed = await state();
+  assert.equal(committed.stagedFiles, 0);
+  assert.equal(committed.unpushedCommits, 2);
 });
 
 test('Git actions push only the shown branch and retain the commit after a rejected push', async t => {
@@ -315,6 +323,7 @@ test('Git actions push only the shown branch and retain the commit after a rejec
   const repo = await repository(t);
   repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
   repo.git('remote', 'add', 'publish', remoteRepo.root);
+  repo.git('config', 'remote.publish.fetch', '+refs/heads/review/*:refs/remotes/published/*');
   repo.git('config', 'branch.work.remote', 'publish');
   repo.git('config', 'branch.work.merge', 'refs/heads/review/destination');
   repo.git('config', 'push.default', 'upstream');
@@ -339,6 +348,7 @@ test('Git actions push only the shown branch and retain the commit after a rejec
   const published = remoteRepo.git('rev-parse', 'refs/heads/review/destination');
   assert.equal(published, repo.git('rev-parse', 'HEAD'));
   assert.equal(remoteRepo.git('for-each-ref', '--format=%(refname)').trim(), 'refs/heads/review/destination');
+  assert.equal((await gitReviewerState('git', repo.root)).unpushedCommits, 0);
 
   remoteRepo.git('symbolic-ref', 'HEAD', 'refs/heads/review/destination');
   remoteRepo.git('config', 'receive.denyCurrentBranch', 'refuse');
@@ -348,6 +358,23 @@ test('Git actions push only the shown branch and retain the commit after a rejec
   assert.match(rejected.status, /^Commit created locally\. Push failed\./);
   assert.equal(repo.git('log', '-1', '--format=%s').trim(), 'Keep the local commit');
   assert.equal(remoteRepo.git('rev-parse', 'refs/heads/review/destination'), published);
+  assert.equal((await gitReviewerState('git', repo.root)).unpushedCommits, 1);
+});
+
+test('a new push branch counts commits absent from the chosen remote', async t => {
+  const repo = await repository(t);
+  repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
+  repo.git('remote', 'add', 'origin', repo.root);
+  repo.git('remote', 'add', 'fork', repo.root);
+  repo.git('config', 'branch.work.pushRemote', 'fork');
+  repo.git('commit', '--allow-empty', '-qm', 'Published base');
+  repo.git('update-ref', 'refs/remotes/fork/team/main', 'HEAD');
+  repo.git('commit', '--allow-empty', '-qm', 'New work');
+  repo.git('update-ref', 'refs/remotes/origin/work', 'HEAD');
+
+  const state = await gitReviewerState('git', repo.root);
+  assert.deepEqual(state.push, { remote: 'fork', branch: 'work' });
+  assert.equal(state.unpushedCommits, 1);
 });
 
 test('reviews branch changes from the common ancestor without reading the working tree', async t => {

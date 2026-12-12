@@ -20,6 +20,7 @@ const noteText = document.querySelector('#note-text');
 const deleteNote = document.querySelector('#delete-note');
 const gitView = document.querySelector('#git-view');
 const gitBranch = document.querySelector('#git-branch');
+const gitChanges = document.querySelector('#git-changes');
 const gitActions = document.querySelector('#git-actions');
 const gitActionButtons = gitActions.querySelectorAll('button');
 const gitForm = document.querySelector('#git-form');
@@ -90,7 +91,13 @@ function selectSidebar(view) {
 function renderGit() {
   const busy = gitBusy || gitPending;
   gitBranch.textContent = gitState ? (gitState.branch ? `Current branch · ${gitState.branch}` : 'Detached HEAD') :
-    gitError ? 'Could not read the current branch.' : 'Reading the current branch…';
+    gitError ? 'Could not read Git status.' : 'Reading the current branch…';
+  const { stagedFiles, unpushedCommits } = gitState || {};
+  const changes = [];
+  if (stagedFiles) changes.push(`${stagedFiles} ${stagedFiles === 1 ? 'file' : 'files'} staged`);
+  if (unpushedCommits) changes.push(`${unpushedCommits} unpushed ${unpushedCommits === 1 ? 'commit' : 'commits'}`);
+  const summary = changes.join('\n');
+  if (gitChanges.textContent !== summary) gitChanges.textContent = summary;
 
   gitForm.hidden = !gitDraft;
   gitActions.hidden = Boolean(gitDraft);
@@ -122,6 +129,16 @@ function closeGitForm() {
   gitDraft = undefined;
   gitMessage.value = '';
   renderGit();
+}
+
+function submitWithShortcut(event) {
+  const primaryModifier = event.metaKey || event.ctrlKey;
+  const saveWithS = primaryModifier && !event.shiftKey && event.key.toLowerCase() === 's';
+  const saveWithEnter = !primaryModifier && event.shiftKey && event.key === 'Enter';
+  if ((!saveWithS && !saveWithEnter) || event.altKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) event.currentTarget.requestSubmit();
 }
 
 function closeEditor() {
@@ -652,6 +669,7 @@ gitForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!gitSubmit.disabled) submitGit({ ...gitDraft, message: gitMessage.value });
 });
+gitForm.addEventListener('keydown', submitWithShortcut);
 gitCancel.addEventListener('click', closeGitForm);
 copyNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-copy' }));
 clearNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-clear', revision }));
@@ -660,15 +678,7 @@ noteEditor.addEventListener('submit', event => {
   const comment = noteText.value.trim();
   if (draft && comment) vscode.postMessage({ type: 'note-save', ...draft, comment });
 });
-noteEditor.addEventListener('keydown', event => {
-  const primaryModifier = event.metaKey || event.ctrlKey;
-  const saveWithS = primaryModifier && !event.shiftKey && event.key.toLowerCase() === 's';
-  const saveWithEnter = !primaryModifier && event.shiftKey && event.key === 'Enter';
-  if ((!saveWithS && !saveWithEnter) || event.altKey || event.isComposing) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (!event.repeat) noteEditor.requestSubmit();
-});
+noteEditor.addEventListener('keydown', submitWithShortcut);
 document.querySelector('#cancel-note').addEventListener('click', closeEditor);
 deleteNote.addEventListener('click', () => {
   if (draft?.id) vscode.postMessage({ type: 'note-delete', id: draft.id, revision: draft.revision });
@@ -706,6 +716,9 @@ window.addEventListener('message', ({ data }) => {
     gitBusy = true;
     gitFeedback.textContent = data.status;
     renderGit();
+    return;
+  } else if (data.type === 'git-feedback') {
+    gitFeedback.textContent = data.status;
     return;
   } else if (data.type === 'git-result') {
     gitPending = false;
