@@ -7,6 +7,7 @@ const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 const { baseFileLines, branchSnapshot, repositoryPath, snapshot } = require('../src/git-review');
 const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('../src/git-refs');
+const { gitActionContext, runGitAction } = require('../src/git-actions');
 const { ReviewState } = require('../src/review-state');
 const { ReviewNotes } = require('../src/review-notes');
 
@@ -281,6 +282,72 @@ test('notes on unchanged lines survive shifted context and disappear when their 
   await repo.write(file.path, original);
   assert.equal((await refresh()).size, 0);
   assert.equal(notes.format(), 'context.txt:3 - Visible context');
+});
+
+test('Git actions stage the whole working tree and commit with a multiline message', async t => {
+  const repo = await repository(t);
+  repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
+  await repo.write('changed.txt', 'before\n');
+  await repo.write('gone.txt', 'before\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  await repo.write('changed.txt', 'after\n');
+  await repo.write('added.txt', 'new\n');
+  await fs.unlink(path.join(repo.root, 'gone.txt'));
+
+  const context = await gitActionContext('git', repo.root);
+  assert.equal(context.branch, 'work');
+  assert.equal(context.push, null);
+  const run = (action, message) => runGitAction('git', repo.root, { ...context, action, message }, () => {});
+  assert.equal((await run('stage')).status, 'All files staged.');
+  assert.equal(repo.git('diff', '--cached', '--name-status').trim(), 'A\tadded.txt\nM\tchanged.txt\nD\tgone.txt');
+  assert.equal(repo.git('log', '-1', '--format=%s').trim(), 'base');
+  await repo.write('added.txt', 'updated after staging\n');
+  const message = 'Update working files\n\nExplain the changes.';
+  assert.equal((await run('commit', message)).committed, true);
+  assert.equal(repo.git('log', '-1', '--format=%B').trim(), message);
+  assert.equal(repo.git('show', 'HEAD:added.txt'), 'updated after staging\n');
+  assert.equal(repo.git('status', '--porcelain'), '');
+});
+
+test('Git actions push only the shown branch and retain the commit after a rejected push', async t => {
+  const remoteRepo = await repository(t);
+  const repo = await repository(t);
+  repo.git('symbolic-ref', 'HEAD', 'refs/heads/work');
+  repo.git('remote', 'add', 'publish', remoteRepo.root);
+  repo.git('config', 'branch.work.remote', 'publish');
+  repo.git('config', 'branch.work.merge', 'refs/heads/review/destination');
+  repo.git('config', 'push.default', 'upstream');
+  repo.git('config', 'push.followTags', 'true');
+  await repo.write('file.txt', 'original\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'base');
+  repo.git('tag', '-a', 'base-tag', '-m', 'base tag');
+  await repo.write('file.txt', 'publish this\n');
+
+  const context = await gitActionContext('git', repo.root);
+  assert.deepEqual(context.push, { remote: 'publish', branch: 'review/destination' });
+  const push = message => runGitAction('git', repo.root, { ...context, action: 'push', message }, () => {});
+  repo.git('config', 'branch.work.merge', 'refs/heads/another-branch');
+  assert.match((await push('Stale action')).status, /push destination changed/);
+  assert.equal(repo.git('diff', '--cached', '--name-only'), '');
+  assert.equal(repo.git('log', '-1', '--format=%s').trim(), 'base');
+
+  repo.git('config', 'branch.work.merge', 'refs/heads/review/destination');
+  const pushed = await push('Publish the change');
+  assert.equal(pushed.status, 'Commit pushed to review/destination on publish.');
+  const published = remoteRepo.git('rev-parse', 'refs/heads/review/destination');
+  assert.equal(published, repo.git('rev-parse', 'HEAD'));
+  assert.equal(remoteRepo.git('for-each-ref', '--format=%(refname)').trim(), 'refs/heads/review/destination');
+
+  remoteRepo.git('symbolic-ref', 'HEAD', 'refs/heads/review/destination');
+  remoteRepo.git('config', 'receive.denyCurrentBranch', 'refuse');
+  await repo.write('file.txt', 'keep the next commit locally\n');
+  const rejected = await push('Keep the local commit');
+  assert.equal(rejected.committed, true);
+  assert.match(rejected.status, /^Commit created locally\. Push failed\./);
+  assert.equal(repo.git('log', '-1', '--format=%s').trim(), 'Keep the local commit');
+  assert.equal(remoteRepo.git('rev-parse', 'refs/heads/review/destination'), published);
 });
 
 test('reviews branch changes from the common ancestor without reading the working tree', async t => {

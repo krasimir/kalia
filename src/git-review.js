@@ -12,16 +12,18 @@ const diffOptions = [
   '--unified=3', '--diff-algorithm=myers'
 ];
 
-async function git(executable, cwd, args, { bytes = false, allowedExit = [], missing = false } = {}) {
+async function git(executable, cwd, args, { bytes = false, allowedExit = [], missing = false, input, env } = {}) {
   try {
     const pending = run(executable, args, {
       cwd,
       encoding: bytes ? 'buffer' : 'utf8',
       maxBuffer: 64 * 1024 * 1024,
       windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...env }
     });
-    pending.child.stdin.end();
+    // Git can exit before consuming stdin, for example when it cannot lock the index.
+    pending.child.stdin.on('error', () => {});
+    pending.child.stdin.end(input);
     const { stdout } = await pending;
     return stdout;
   } catch (error) {

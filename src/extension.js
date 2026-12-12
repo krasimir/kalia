@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const { registerThemeToggle } = require('./browser');
 const { baseFileLines, branchSnapshot, relativePath, repositoryPath, repositoryRoot, snapshot } = require('./git-review');
 const { comparisonEndpoint, fetchPullRequestRefs, listRefs } = require('./git-refs');
+const { gitActionContext, runGitAction } = require('./git-actions');
 const { ReviewState } = require('./review-state');
 const { ReviewNotes } = require('./review-notes');
 
@@ -116,6 +117,7 @@ function webviewHtml(webview, media) {
         <div class="sidebar-options" role="group" aria-label="Review sidebar view">
           <button type="button" data-sidebar="files" aria-pressed="true" aria-controls="files-view">Changed Files</button>
           <button type="button" data-sidebar="notes" aria-pressed="false" aria-controls="notes-view">Notes (0)</button>
+          <button type="button" data-sidebar="git" aria-pressed="false" aria-controls="git-view">Git</button>
         </div>
         <button id="refresh" class="icon-button" type="button" aria-label="Refresh Git changes" title="Refresh Git changes">↻</button>
       </header>
@@ -132,7 +134,7 @@ function webviewHtml(webview, media) {
         <form id="note-editor" class="note-editor" hidden>
           <label id="note-location" for="note-text"></label>
           <textarea id="note-text" rows="4" maxlength="4000" required placeholder="Write a note for this line"></textarea>
-          <div class="note-actions">
+          <div class="form-actions">
             <button type="submit" class="text-button primary-button" aria-keyshortcuts="Meta+S Control+S Shift+Enter" title="Save note (Cmd+S, Ctrl+S, or Shift+Enter)">Save Note</button>
             <button id="cancel-note" type="button" class="text-button">Cancel</button>
             <button id="delete-note" type="button" class="text-button" hidden>Delete</button>
@@ -140,13 +142,35 @@ function webviewHtml(webview, media) {
         </form>
         <div id="notes-list" class="notes-scroll"></div>
       </section>
+      <section id="git-view" class="sidebar-view" aria-label="Git actions" hidden>
+        <div class="git-content">
+          <p id="git-branch">Reading the current branch…</p>
+          <p class="git-hint">Git uses saved files in this repository.</p>
+          <div id="git-actions" class="git-actions">
+            <button type="button" class="text-button" data-git-action="stage" disabled>Stage All Files</button>
+            <button type="button" class="text-button" data-git-action="commit" disabled>Stage and Commit</button>
+            <button type="button" class="text-button" data-git-action="push" disabled>Stage, Commit and Push</button>
+          </div>
+          <form id="git-form" class="git-form" hidden>
+            <label for="git-message">Commit message</label>
+            <textarea id="git-message" rows="4" required></textarea>
+            <p id="git-target" hidden></p>
+            <div class="form-actions">
+              <button id="git-submit" type="submit" class="text-button primary-button" aria-describedby="git-target"></button>
+              <button id="git-cancel" type="button" class="text-button">Cancel</button>
+            </div>
+          </form>
+          <p id="git-availability" class="git-hint"></p>
+          <p id="git-feedback" role="status"></p>
+        </div>
+      </section>
     </aside>
   </main>
 </body>
 </html>`;
 }
 
-function openReviewer(context, project, comparison, savedNotes, onChooseReview, onClose) {
+function openReviewer(context, project, comparison, savedNotes, gitOperations, onChooseReview, onClose) {
   const { executable, root, label, locations, repository } = project;
   const media = vscode.Uri.joinPath(context.extensionUri, 'reviewer');
   const pair = comparison && `${comparison.base.label} … ${comparison.head.label}`;
@@ -169,6 +193,9 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
   let remoteRefreshTask;
   let pending = false;
   let lastRefresh = 0;
+  let gitVisible = false;
+  let gitStateTask;
+  let gitStatus = '';
 
   function sendSnapshot() {
     if (ready && !disposed) {
@@ -192,6 +219,38 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
     void context.globalState.update(notesKey, state).then(undefined, error => {
       sendNotes(`Could not store review notes. ${error.message}`);
     });
+  }
+
+  function sendGit(type, data) {
+    if (ready && !disposed) void panel.webview.postMessage({ type, ...data });
+  }
+
+  function refreshGitState() {
+    if (!gitVisible || !ready || disposed || gitStateTask) return;
+    gitStateTask = gitActionContext(executable, root).then(state => {
+      sendGit('git-state', { state, busy: gitOperations.has(root), status: gitStatus });
+    }, error => {
+      sendGit('git-state', { error: error.stderr?.trim() || error.message, busy: gitOperations.has(root), status: gitStatus });
+    }).finally(() => { gitStateTask = undefined; });
+  }
+
+  async function handleGitAction(request) {
+    if (gitOperations.has(root)) {
+      sendGit('git-result', { status: 'A Git action is already running for this repository.', busy: true });
+      return;
+    }
+    gitOperations.add(root);
+    try {
+      const result = await runGitAction(executable, root, request, status => {
+        gitStatus = status;
+        sendGit('git-progress', { status });
+      });
+      gitStatus = result.status;
+      sendGit('git-result', result);
+    } finally {
+      gitOperations.delete(root);
+      scheduleRefresh(0);
+    }
   }
 
   async function updateSnapshot(fetchFromRemote) {
@@ -234,6 +293,7 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
     if (disposed || refreshTask) return refreshTask;
     clearTimeout(timer);
     pending = false;
+    refreshGitState();
     refreshTask = updateSnapshot(fetchFromRemote).finally(() => {
       refreshTask = undefined;
       lastRefresh = Date.now();
@@ -338,6 +398,11 @@ function openReviewer(context, project, comparison, savedNotes, onChooseReview, 
         refreshFromButton();
       } else if (message?.type === 'review-mode') {
         void onChooseReview();
+      } else if (message?.type === 'git-view') {
+        gitVisible = message.visible === true;
+        refreshGitState();
+      } else if (message?.type === 'git-action' && gitVisible) {
+        void handleGitAction(message);
       } else if (message?.type === 'check' && Array.isArray(message.entries) &&
           typeof message.checked === 'boolean') {
         review.setChecked(message.entries, message.checked);
@@ -409,6 +474,7 @@ function activate(context) {
   registerThemeToggle(context);
   const panels = new Map();
   const savedNotes = new Map();
+  const gitOperations = new Set();
 
   function showReviewer(project, comparison) {
     const key = comparison ? branchReviewKey(project, comparison) : project.root;
@@ -419,7 +485,7 @@ function activate(context) {
       return;
     }
 
-    const reviewer = openReviewer(context, project, comparison, savedNotes,
+    const reviewer = openReviewer(context, project, comparison, savedNotes, gitOperations,
       () => chooseReview(project), () => panels.delete(key));
     panels.set(key, reviewer);
   }

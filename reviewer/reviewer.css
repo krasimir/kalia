@@ -77,7 +77,7 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
 }
 .files-pane .pane-header { gap: 5px; padding-inline: 8px; }
 .sidebar-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.sidebar-view[hidden], .note-editor[hidden] { display: none; }
+.sidebar-view[hidden], .note-editor[hidden], .git-actions[hidden], .git-form[hidden] { display: none; }
 .sidebar-options { align-items: center; display: flex; flex-wrap: wrap; gap: 2px; }
 .sidebar-options button {
   border-bottom: 1px solid transparent;
@@ -94,8 +94,8 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
 .notes-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
 #notes-feedback { color: var(--muted); font-size: 0.9em; }
 .note-editor { border-bottom: 1px solid var(--border); display: grid; gap: 6px; padding: 0 10px 10px; }
-.note-editor label { font-weight: 600; overflow-wrap: anywhere; }
-.note-editor textarea {
+.note-editor label, .git-form label { font-weight: 600; overflow-wrap: anywhere; }
+.note-editor textarea, .git-form textarea {
   background: var(--vscode-input-background, var(--vscode-editor-background));
   border: 1px solid var(--vscode-input-border, var(--border));
   color: var(--vscode-input-foreground, var(--vscode-editor-foreground));
@@ -105,7 +105,15 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
   resize: vertical;
   width: 100%;
 }
-.note-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.git-content { display: grid; gap: 8px; overflow: auto; overflow-wrap: anywhere; padding: 8px 10px 12px; }
+.git-content p { margin: 0; }
+.git-content p:empty { display: none; }
+.git-actions, .git-form { display: grid; gap: 6px; }
+.git-actions button { text-align: left; }
+.git-hint { color: var(--muted); font-size: 0.9em; }
+#git-branch, #git-target { font-weight: 600; }
+#git-feedback { white-space: pre-wrap; }
 .text-button {
   background: var(--vscode-button-secondaryBackground, var(--active));
   border-radius: 3px;

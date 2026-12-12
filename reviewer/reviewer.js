@@ -18,6 +18,17 @@ const noteEditor = document.querySelector('#note-editor');
 const noteLocation = document.querySelector('#note-location');
 const noteText = document.querySelector('#note-text');
 const deleteNote = document.querySelector('#delete-note');
+const gitView = document.querySelector('#git-view');
+const gitBranch = document.querySelector('#git-branch');
+const gitActions = document.querySelector('#git-actions');
+const gitActionButtons = gitActions.querySelectorAll('button');
+const gitForm = document.querySelector('#git-form');
+const gitMessage = document.querySelector('#git-message');
+const gitTarget = document.querySelector('#git-target');
+const gitSubmit = document.querySelector('#git-submit');
+const gitCancel = document.querySelector('#git-cancel');
+const gitAvailability = document.querySelector('#git-availability');
+const gitFeedback = document.querySelector('#git-feedback');
 const savedState = vscode.getState();
 const collapsed = new Set(savedState?.collapsed || []);
 const expandedFiles = new Set(savedState?.expandedFiles || []);
@@ -27,7 +38,12 @@ const fileBySection = new WeakMap();
 const targetByButton = new WeakMap();
 const numberFormat = new Intl.NumberFormat();
 let layout = savedState?.layout === 'inline' ? 'inline' : 'split';
-let sidebar = savedState?.sidebar === 'notes' ? 'notes' : 'files';
+let sidebar = ['notes', 'git'].includes(savedState?.sidebar) ? savedState.sidebar : 'files';
+let gitState;
+let gitDraft;
+let gitBusy = false;
+let gitPending = false;
+let gitError = '';
 let notesByLine = new Map();
 let draft;
 let revision;
@@ -64,9 +80,48 @@ function selectSidebar(view) {
   sidebar = view;
   filesView.hidden = view !== 'files';
   notesView.hidden = view !== 'notes';
+  gitView.hidden = view !== 'git';
   for (const button of sidebarButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.sidebar === view));
   }
+  vscode.postMessage({ type: 'git-view', visible: view === 'git' });
+}
+
+function renderGit() {
+  const busy = gitBusy || gitPending;
+  gitBranch.textContent = gitState ? (gitState.branch ? `Current branch · ${gitState.branch}` : 'Detached HEAD') :
+    gitError ? 'Could not read the current branch.' : 'Reading the current branch…';
+
+  gitForm.hidden = !gitDraft;
+  gitActions.hidden = Boolean(gitDraft);
+  for (const button of gitActionButtons) {
+    button.disabled = !gitState || busy || (button.dataset.gitAction === 'push' && !gitState.push);
+  }
+
+  const targetsPush = gitDraft?.action === 'push';
+  const changed = gitDraft && gitState && (gitDraft.branch !== gitState.branch || (targetsPush &&
+    (gitDraft.push.remote !== gitState.push?.remote || gitDraft.push.branch !== gitState.push?.branch)));
+  gitTarget.hidden = !targetsPush;
+  gitTarget.textContent = targetsPush ? `Push to ${gitDraft.push.branch} on ${gitDraft.push.remote}` : '';
+  gitSubmit.textContent = targetsPush ? 'Stage, Commit and Push' : 'Stage and Commit';
+  gitSubmit.disabled = !gitState || busy || Boolean(changed) || !gitMessage.value.trim();
+  gitMessage.disabled = busy;
+  gitCancel.disabled = busy;
+  gitAvailability.textContent = gitError || (changed ? 'The branch or push destination changed. Cancel and reopen this action.' :
+    !gitDraft ? gitState?.pushReason || '' : '');
+}
+
+function submitGit(request) {
+  gitPending = true;
+  gitFeedback.textContent = '';
+  vscode.postMessage({ type: 'git-action', ...request });
+  renderGit();
+}
+
+function closeGitForm() {
+  gitDraft = undefined;
+  gitMessage.value = '';
+  renderGit();
 }
 
 function closeEditor() {
@@ -571,6 +626,7 @@ function changeLayout(mode) {
 updateLayoutButtons();
 selectSidebar(sidebar);
 renderNotes([]);
+renderGit();
 for (const button of layoutButtons) {
   button.addEventListener('click', () => changeLayout(button.dataset.layout));
 }
@@ -580,6 +636,23 @@ for (const button of sidebarButtons) {
     saveState();
   });
 }
+for (const button of gitActionButtons) {
+  button.addEventListener('click', () => {
+    const request = { action: button.dataset.gitAction, branch: gitState.branch, push: gitState.push };
+    if (request.action === 'stage') submitGit(request);
+    else {
+      gitDraft = request;
+      renderGit();
+      gitMessage.focus();
+    }
+  });
+}
+gitMessage.addEventListener('input', renderGit);
+gitForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!gitSubmit.disabled) submitGit({ ...gitDraft, message: gitMessage.value });
+});
+gitCancel.addEventListener('click', closeGitForm);
 copyNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-copy' }));
 clearNotes.addEventListener('click', () => vscode.postMessage({ type: 'notes-clear', revision }));
 noteEditor.addEventListener('submit', event => {
@@ -621,6 +694,25 @@ window.addEventListener('message', ({ data }) => {
     if (data.closeEditor) closeEditor();
     renderNotes(data.notes);
     notesFeedback.textContent = data.status;
+    return;
+  } else if (data.type === 'git-state') {
+    gitState = data.state;
+    gitBusy = data.busy;
+    gitError = data.error || '';
+    gitFeedback.textContent = data.status;
+    renderGit();
+    return;
+  } else if (data.type === 'git-progress') {
+    gitBusy = true;
+    gitFeedback.textContent = data.status;
+    renderGit();
+    return;
+  } else if (data.type === 'git-result') {
+    gitPending = false;
+    gitBusy = data.busy === true;
+    gitFeedback.textContent = data.status;
+    if (data.committed) closeGitForm();
+    else renderGit();
     return;
   } else if (data.type === 'file-context') {
     fileContexts.set(data.blob, { lines: data.lines, error: data.error });
