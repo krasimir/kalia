@@ -3,7 +3,7 @@
   "displayName": "Kalia",
   "description": "Dark and light color themes with an editor-tab Git code reviewer for VS Code",
   "publisher": "krasimir",
-  "version": "3.8.0",
+  "version": "3.8.1",
   "keywords": [
     "theme",
     "dark",
@@ -21,8 +21,12 @@
   },
   "main": "./src/extension.js",
   "browser": "./src/browser.js",
-  "activationEvents": ["onStartupFinished"],
-  "extensionKind": ["workspace"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -80,6 +84,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "release": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --githubBranch master --out dist"
+    "package:vsix": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --githubBranch master",
+    "release": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npm run package:vsix -- --out dist",
+    "release:patch": "node scripts/release-patch.js"
   }
 }

@@ -51,3 +51,5 @@ You can select local branches, remote-tracking branches, tags, or commit SHAs. G
 Open this repo in VS Code and press **F5** to launch the Extension Development Host. Use the files in [`demo/`](./demo/) to preview theme changes, or open a Git repository in that window to try the reviewer.
 
 Run `npm test` to check the reviewer. With Node.js 22 or newer, run `npm run release` to create a VSIX in `dist/`. Install it with **Extensions: Install from VSIX**.
+
+Run `npm run release:patch` to bump the patch version, build the VSIX, remove older Kalia packages from `dist/`, and commit all non-ignored changes in the repository. The command pushes the release commit to the current branch's configured push destination. If the push fails, retry pushing the local release commit.

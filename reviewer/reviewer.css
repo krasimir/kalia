@@ -193,6 +193,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, .diff-scroll:f
 .diff-file {
   border: 1px solid var(--border);
   border-radius: 4px;
+  border-top: 2px solid var(--muted);
   margin-bottom: 9px;
   scroll-margin-top: 10px;
 }
