@@ -178,7 +178,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
   const { executable, root, label, locations, repository } = project;
   const media = vscode.Uri.joinPath(context.extensionUri, 'reviewer');
   const pair = comparison && `${comparison.base.label} … ${comparison.head.label}`;
-  const title = comparison ? `Branch Review · ${pair}` : `Code Reviewer · ${label}`;
+  const title = comparison ? `Branch Review · ${pair}` : `${label} - Code Reviewer`;
   const panel = vscode.window.createWebviewPanel(
     'kalia.codeReviewer', title, vscode.ViewColumn.Active,
     { enableScripts: true, localResourceRoots: [media] }
@@ -202,7 +202,13 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
   let gitStatus = '';
   let gitStatusTimer;
 
+  function updateTitle() {
+    if (comparison || disposed) return;
+    panel.title = review.files.size ? `* ${title}` : title;
+  }
+
   function sendSnapshot() {
+    updateTitle();
     if (ready && !disposed) {
       void panel.webview.postMessage({
         type: 'snapshot', files: [...review.files.values()], checked: review.getChecks(), failure, loaded,
