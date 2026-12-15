@@ -67,9 +67,9 @@ async function pickBranches(project) {
     if (value) return comparisonEndpoint(executable, root, value.trim());
   }
 
-  const base = await pickSide('Choose the base branch');
+  const base = await pickSide('Choose the base branch to compare against');
   if (!base) return undefined;
-  const head = await pickSide('Choose the branch to review');
+  const head = await pickSide('Choose the branch whose changes you want to review');
   if (!head) return undefined;
   return { base, head };
 }
@@ -109,7 +109,10 @@ function webviewHtml(webview, media) {
         </div>
       </header>
       <div id="diff" class="diff-scroll" tabindex="0" aria-label="Unreviewed diffs">
-        <p class="empty">Loading Git changes…</p>
+        <p id="diff-status" class="empty">
+          <span id="diff-status-text" role="status">Loading Git changes…</span>
+          <button id="swap-branches" class="text-button" type="button" hidden>Swap Branches</button>
+        </p>
       </div>
     </section>
     <aside class="pane files-pane" aria-label="Review sidebar">
@@ -170,11 +173,15 @@ function webviewHtml(webview, media) {
 </html>`;
 }
 
-function openReviewer(context, project, comparison, savedNotes, gitOperations, onChooseReview, onClose) {
+function openReviewer(context, project, comparison, savedNotes, gitOperations, { onChooseReview, onSwapBranches, onClose }) {
   const { executable, root, label, locations, repository } = project;
   const media = vscode.Uri.joinPath(context.extensionUri, 'reviewer');
-  const pair = comparison && `${comparison.base.label} … ${comparison.head.label}`;
-  const title = comparison ? `Branch Review · ${pair}` : `${label} - Code Reviewer`;
+  const branches = comparison && {
+    base: comparison.base.label,
+    head: comparison.head.label,
+    canSwap: comparison.base.ref !== comparison.head.ref
+  };
+  const title = branches ? `Branch Review · ${branches.base} → ${branches.head}` : `${label} - Code Reviewer`;
   const panel = vscode.window.createWebviewPanel(
     'kalia.codeReviewer', title, vscode.ViewColumn.Active,
     { enableScripts: true, localResourceRoots: [media] }
@@ -208,7 +215,7 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
     if (ready && !disposed) {
       void panel.webview.postMessage({
         type: 'snapshot', files: [...review.files.values()], checked: review.getChecks(), failure, loaded,
-        revision: notes.revision, notes: loaded ? notes.list() : [], pair, repo: label
+        revision: notes.revision, notes: loaded ? notes.list() : [], branches, repo: label
       });
     }
   }
@@ -413,6 +420,8 @@ function openReviewer(context, project, comparison, savedNotes, gitOperations, o
         refreshFromButton();
       } else if (message?.type === 'review-mode') {
         void onChooseReview();
+      } else if (message?.type === 'swap-branches' && branches?.canSwap) {
+        onSwapBranches({ base: comparison.head, head: comparison.base });
       } else if (message?.type === 'git-view') {
         gitVisible = message.visible === true;
         refreshGitState();
@@ -501,8 +510,11 @@ function activate(context) {
       return;
     }
 
-    const reviewer = openReviewer(context, project, comparison, savedNotes, gitOperations,
-      () => chooseReview(project), () => panels.delete(key));
+    const reviewer = openReviewer(context, project, comparison, savedNotes, gitOperations, {
+      onChooseReview: () => chooseReview(project),
+      onSwapBranches: reversed => showReviewer(project, reversed),
+      onClose: () => panels.delete(key)
+    });
     panels.set(key, reviewer);
   }
 

@@ -42,7 +42,7 @@ The toolbar shows the checked-out branch (hover it for the repository), staged f
 
 ### Review a branch
 
-Run **Kalia: Review a Branch**, or click **Review… → Review a Branch** in an open reviewer tab. Pick a base branch and the branch you want to review. Kalia shows what the review branch introduces since it diverged from the base.
+Run **Kalia: Review a Branch**, or click **Review… → Review a Branch** in an open reviewer tab. Pick the base branch first, then the branch whose changes you want to review. Kalia shows what the review branch introduces since it diverged from the base. If the review is empty, use **Swap Branches** to check the opposite direction.
 
 You can select local branches, remote-tracking branches, tags, or commit SHAs. GitHub review URLs for configured remotes and numbers such as `#123` also work. The review opens in a separate tab with its own checks and notes. Use refresh to fetch the latest GitHub refs without switching branches.
 

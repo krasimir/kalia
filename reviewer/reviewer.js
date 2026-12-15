@@ -2,6 +2,9 @@
 const vscode = acquireVsCodeApi();
 const tree = document.querySelector('#tree');
 const diff = document.querySelector('#diff');
+const diffStatus = document.querySelector('#diff-status');
+const diffStatusText = document.querySelector('#diff-status-text');
+const swapBranches = document.querySelector('#swap-branches');
 const progress = document.querySelector('#progress');
 const changeStats = document.querySelector('#change-stats');
 const comparisonLabel = document.querySelector('#comparison-label');
@@ -54,7 +57,7 @@ let files = [];
 let checked = new Set();
 let failure = '';
 let loaded = false;
-let emptyMessage = diff.querySelector('.empty');
+let branches;
 
 const statuses = {
   A: 'Added', C: 'Copied', D: 'Deleted', M: 'Modified', R: 'Renamed', T: 'Type changed', U: 'Unmerged'
@@ -560,20 +563,19 @@ function renderDiff() {
     sections.delete(file);
   }
 
-  if (!visible.length || failure) {
-    const text = failure ? `Could not refresh the Git diff. ${failure}` :
-      !loaded ? 'Loading Git changes…' : files.length ? 'All changed files reviewed.' : 'No Git changes to review.';
-    if (!emptyMessage) {
-      emptyMessage = element('p', 'empty');
-      diff.prepend(emptyMessage);
-    }
-    emptyMessage.textContent = text;
-  } else if (emptyMessage) {
-    emptyMessage.remove();
-    emptyMessage = undefined;
+  diffStatus.hidden = visible.length > 0 && !failure;
+  swapBranches.hidden = !branches?.canSwap || !loaded || Boolean(failure) || files.length > 0;
+  if (!diffStatus.hidden) {
+    let text;
+    if (failure) text = `Could not refresh the Git diff. ${failure}`;
+    else if (!loaded) text = 'Loading Git changes…';
+    else if (files.length) text = 'All changed files reviewed.';
+    else if (branches) text = `“${branches.head}” has no file changes since its common ancestor with “${branches.base}”.`;
+    else text = 'No Git changes to review.';
+    if (diffStatusText.textContent !== text) diffStatusText.textContent = text;
   }
 
-  let previous = emptyMessage || null;
+  let previous = diffStatus;
   for (const file of visible) {
     let section = sections.get(file.path);
     if (!section || fileBySection.get(section).fingerprint !== file.fingerprint) {
@@ -585,7 +587,7 @@ function renderDiff() {
         old.replaceWith(section);
       }
     }
-    const next = previous ? previous.nextElementSibling : diff.firstElementChild;
+    const next = previous.nextElementSibling;
     if (next !== section) diff.insertBefore(section, next);
     previous = section;
   }
@@ -692,13 +694,15 @@ deleteNote.addEventListener('click', () => {
   if (draft?.id) vscode.postMessage({ type: 'note-delete', id: draft.id, revision: draft.revision });
 });
 document.querySelector('#review-mode').addEventListener('click', () => vscode.postMessage({ type: 'review-mode' }));
+swapBranches.addEventListener('click', () => vscode.postMessage({ type: 'swap-branches' }));
 refreshButton.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'snapshot') {
     gitRepo = data.repo;
     renderGit();
-    comparisonLabel.textContent = data.pair || 'HEAD → Working Tree';
-    comparisonLabel.title = data.pair ? `${data.pair} (from the common ancestor)` :
+    branches = data.branches;
+    comparisonLabel.textContent = branches ? `${branches.base} → ${branches.head}` : 'HEAD → Working Tree';
+    comparisonLabel.title = branches ? `Review changes on ${branches.head} since its common ancestor with ${branches.base}` :
       comparisonLabel.textContent;
     files = data.files;
     failure = data.failure;
