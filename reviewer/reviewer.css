@@ -109,9 +109,9 @@ body.vscode-dark, body.vscode-high-contrast { color-scheme: dark; }
 .git-bar { border-bottom: 1px solid var(--border); display: grid; gap: 4px; overflow-wrap: anywhere; padding: 3px 6px 3px 12px; }
 .git-bar p { margin: 0; }
 .git-bar p:empty, .git-changes:empty { display: none; }
-.git-toolbar { align-items: center; display: flex; gap: 6px; min-height: 22px; }
+.git-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: 2px 6px; min-height: 22px; }
 .git-branch, .git-changes { font-size: 0.92em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.git-branch { font-weight: 600; }
+.git-branch { flex: 0 1 auto; font-weight: 600; max-width: 100%; }
 .git-changes { color: var(--muted); }
 .git-actions { display: flex; flex-shrink: 0; gap: 1px; margin-left: auto; }
 .git-icon {
