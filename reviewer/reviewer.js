@@ -18,13 +18,12 @@ const noteEditor = document.querySelector('#note-editor');
 const noteLocation = document.querySelector('#note-location');
 const noteText = document.querySelector('#note-text');
 const deleteNote = document.querySelector('#delete-note');
-const gitView = document.querySelector('#git-view');
-const gitRepo = document.querySelector('#git-repo');
 const gitBranch = document.querySelector('#git-branch');
 const gitChanges = document.querySelector('#git-changes');
 const gitActions = document.querySelector('#git-actions');
 const gitActionButtons = gitActions.querySelectorAll('button');
 const gitPushOnly = document.querySelector('#git-push-only');
+const gitPushCount = document.querySelector('#git-push-count');
 const gitForm = document.querySelector('#git-form');
 const gitMessage = document.querySelector('#git-message');
 const gitTarget = document.querySelector('#git-target');
@@ -41,7 +40,8 @@ const fileBySection = new WeakMap();
 const targetByButton = new WeakMap();
 const numberFormat = new Intl.NumberFormat();
 let layout = savedState?.layout === 'inline' ? 'inline' : 'split';
-let sidebar = ['notes', 'git'].includes(savedState?.sidebar) ? savedState.sidebar : 'files';
+let sidebar = savedState?.sidebar === 'notes' ? 'notes' : 'files';
+let gitRepo = '';
 let gitState;
 let gitDraft;
 let gitBusy = false;
@@ -83,27 +83,31 @@ function selectSidebar(view) {
   sidebar = view;
   filesView.hidden = view !== 'files';
   notesView.hidden = view !== 'notes';
-  gitView.hidden = view !== 'git';
   for (const button of sidebarButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.sidebar === view));
   }
-  vscode.postMessage({ type: 'git-view', visible: view === 'git' });
+  vscode.postMessage({ type: 'git-view', visible: view === 'files' });
 }
 
 function renderGit() {
   const busy = gitBusy || gitPending;
-  gitBranch.textContent = gitState ? gitState.branch || 'Detached HEAD' : gitError ? 'Unavailable' : 'Loading…';
+  const branch = gitState ? gitState.branch || 'Detached HEAD' : gitError ? 'Unavailable' : 'Loading…';
+  gitBranch.textContent = branch;
   const { stagedFiles, unpushedCommits, push } = gitState || {};
   const changes = [];
-  if (stagedFiles) changes.push(`${stagedFiles} ${stagedFiles === 1 ? 'file' : 'files'} staged`);
-  if (unpushedCommits) changes.push(`${unpushedCommits} unpushed ${unpushedCommits === 1 ? 'commit' : 'commits'}`);
-  const summary = changes.join('\n');
+  if (stagedFiles) changes.push(`${stagedFiles} staged`);
+  if (unpushedCommits) changes.push(`${unpushedCommits} unpushed`);
+  const summary = changes.join(' · ');
   if (gitChanges.textContent !== summary) gitChanges.textContent = summary;
+  gitBranch.title = [gitRepo && `Repo: ${gitRepo}`, `Branch: ${branch}`].filter(Boolean).join('\n');
 
   gitForm.hidden = !gitDraft;
   gitActions.hidden = Boolean(gitDraft);
   gitPushOnly.hidden = !push || !unpushedCommits;
-  gitPushOnly.textContent = gitPushOnly.hidden ? '' : `Push ${numberFormat.format(unpushedCommits)} to ${push.remote}/${push.branch}`;
+  const pushLabel = gitPushOnly.hidden ? '' : `Push ${numberFormat.format(unpushedCommits)} ${unpushedCommits === 1 ? 'commit' : 'commits'} to ${push.remote}/${push.branch}`;
+  gitPushOnly.title = pushLabel;
+  gitPushOnly.setAttribute('aria-label', pushLabel);
+  gitPushCount.textContent = gitPushOnly.hidden ? '' : numberFormat.format(unpushedCommits);
   for (const button of gitActionButtons) {
     button.disabled = !gitState || busy || button.hidden || (button.dataset.gitAction === 'push' && !push);
   }
@@ -691,7 +695,8 @@ document.querySelector('#review-mode').addEventListener('click', () => vscode.po
 refreshButton.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'snapshot') {
-    gitRepo.textContent = data.repo;
+    gitRepo = data.repo;
+    renderGit();
     comparisonLabel.textContent = data.pair || 'HEAD → Working Tree';
     comparisonLabel.title = data.pair ? `${data.pair} (from the common ancestor)` :
       comparisonLabel.textContent;

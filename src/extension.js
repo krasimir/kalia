@@ -117,11 +117,33 @@ function webviewHtml(webview, media) {
         <div class="sidebar-options" role="group" aria-label="Review sidebar view">
           <button type="button" data-sidebar="files" aria-pressed="true" aria-controls="files-view">Changed Files</button>
           <button type="button" data-sidebar="notes" aria-pressed="false" aria-controls="notes-view">Notes (0)</button>
-          <button type="button" data-sidebar="git" aria-pressed="false" aria-controls="git-view">Git</button>
         </div>
         <button id="refresh" class="icon-button" type="button" aria-label="Refresh Git changes" title="Refresh Git changes">↻</button>
       </header>
       <div id="files-view" class="sidebar-view">
+        <section id="git-view" class="git-bar" aria-label="Git actions">
+          <div class="git-toolbar">
+            <span id="git-branch" class="git-branch">Loading…</span>
+            <span id="git-changes" class="git-changes" role="status"></span>
+            <div id="git-actions" class="git-actions">
+              <button id="git-push-only" type="button" class="git-icon" data-git-action="push-only" hidden disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3M4 7l4-4 4 4M3 14h10"/></svg><span id="git-push-count"></span></button>
+              <button type="button" class="git-icon" data-git-action="stage" aria-label="Stage All Files" title="Stage All Files" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+              <button type="button" class="git-icon" data-git-action="commit" aria-label="Stage and Commit" title="Stage and Commit" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/></svg></button>
+              <button type="button" class="git-icon" data-git-action="push" aria-label="Stage, Commit and Push" title="Stage, Commit and Push" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+            </div>
+          </div>
+          <form id="git-form" class="git-form" hidden>
+            <label for="git-message">Commit message</label>
+            <textarea id="git-message" rows="3" required></textarea>
+            <p id="git-target" hidden></p>
+            <div class="form-actions">
+              <button id="git-submit" type="submit" class="text-button primary-button" aria-describedby="git-target" aria-keyshortcuts="Meta+S Control+S Shift+Enter" title="Submit (Cmd+S, Ctrl+S, or Shift+Enter)"></button>
+              <button id="git-cancel" type="button" class="text-button">Cancel</button>
+            </div>
+          </form>
+          <p id="git-availability" class="git-hint"></p>
+          <p id="git-feedback" class="git-hint" role="status"></p>
+        </section>
         <div id="progress" class="progress" role="status"></div>
         <div id="tree" class="tree-scroll"></div>
       </div>
@@ -141,32 +163,6 @@ function webviewHtml(webview, media) {
           </div>
         </form>
         <div id="notes-list" class="notes-scroll"></div>
-      </section>
-      <section id="git-view" class="sidebar-view" aria-label="Git actions" hidden>
-        <div class="git-content">
-          <div>
-            <p><strong>Repo:</strong> <span id="git-repo">…</span></p>
-            <p><strong>Branch:</strong> <span id="git-branch">Loading…</span></p>
-          </div>
-          <p id="git-changes" role="status"></p>
-          <div id="git-actions" class="git-actions">
-            <button id="git-push-only" type="button" class="text-button" data-git-action="push-only" aria-describedby="git-changes" hidden disabled></button>
-            <button type="button" class="text-button" data-git-action="stage" disabled>Stage All Files</button>
-            <button type="button" class="text-button" data-git-action="commit" disabled>Stage and Commit</button>
-            <button type="button" class="text-button" data-git-action="push" disabled>Stage, Commit and Push</button>
-          </div>
-          <form id="git-form" class="git-form" hidden>
-            <label for="git-message">Commit message</label>
-            <textarea id="git-message" rows="4" required></textarea>
-            <p id="git-target" hidden></p>
-            <div class="form-actions">
-              <button id="git-submit" type="submit" class="text-button primary-button" aria-describedby="git-target" aria-keyshortcuts="Meta+S Control+S Shift+Enter" title="Submit (Cmd+S, Ctrl+S, or Shift+Enter)"></button>
-              <button id="git-cancel" type="button" class="text-button">Cancel</button>
-            </div>
-          </form>
-          <p id="git-availability" class="git-hint"></p>
-          <p id="git-feedback" role="status"></p>
-        </div>
       </section>
     </aside>
   </main>
