@@ -202,7 +202,7 @@
     {
       "name": "Comments and documentation",
       "scope": ["comment", "punctuation.definition.comment"],
-      "settings": { "foreground": "#646C6A", "fontStyle": "italic" }
+      "settings": { "foreground": "#515957", "fontStyle": "italic" }
     },
     {
       "name": "Imports and modifiers",
